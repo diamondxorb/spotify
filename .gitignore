@@ -1,0 +1,51 @@
+# --- Ambientes Virtuais e Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+
+# --- Variáveis de Ambiente e Chaves de API (Last.fm / Streamlit) ---
+.env
+.env.local
+.streamlit/secrets.toml
+
+# --- Arquivos de Áudio (evita subir MP3s e previews pro GitHub) ---
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.ogg
+*.aac
+
+# --- Dados Locais, Cache e Bancos ---
+data/raw/
+data/processed/
+data/cache/
+*.parquet
+*.db
+*.sqlite
+*.sqlite3
+*.pkl
+*.joblib
+*.csv
+
+# (Opcional) Descomente abaixo se quiser versionar uma pequena amostra de dados
+# !data/sample/*.csv
+
+# --- Jupyter Notebooks ---
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# --- IDEs e Sistema Operacional ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
