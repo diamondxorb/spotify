@@ -14,7 +14,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Criar módulos de ingestão para importar playlists/curtidas via CSV do Exportify e histórico de reprodução (*scrobbles* / *top tracks*) via API do Last.fm (`user.getTopTracks` / `user.getRecentTracks`).
   * **Critério de Aceite:** Padronizar todas as fontes (MP3, Exportify, Last.fm) em um schema unificado (`track_id`, `artist`, `title`, `album`, `source`, `playcount`), aplicando deduplicação com `rapidfuzz` para evitar faixas repetidas entre fontes.
 
-* [ ] **Issue 1.3 — Pipeline de Extração Acústica (`librosa` + Fallback Deezer)** `[Prioridade: Alta]`
+* [x] **Issue 1.3 — Pipeline de Extração Acústica (`librosa` + Fallback Deezer)** `[Prioridade: Alta]`
   * **Descrição:** Implementar extrator acústico (BPM, RMS, centroide espectral, *Zero-Crossing Rate*, MFCCs e Chroma) que lê diretamente o arquivo MP3 quando disponível localmente e busca o *preview* de 30s na API da Deezer para faixas vindas apenas do Exportify ou Last.fm.
   * **Critério de Aceite:** Padronizar a taxa de amostragem e recortar um trecho central de 30s dos MP3s locais para garantir comparabilidade direta com os *previews* da Deezer.
 
