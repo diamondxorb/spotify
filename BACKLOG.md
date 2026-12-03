@@ -10,7 +10,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Criar script com `mutagen` para percorrer recursivamente a pasta de MP3s e extrair `title`, `artist`, `album`, `year`, `genre` e `duration`.
   * **Critério de Aceite:** Lidar com arquivos sem tags ID3 (usando fallback pelo nome do arquivo) e gerar um DataFrame limpo sem interromper a execução em arquivos corrompidos.
 
-* [ ] **Issue 1.2 — Conectores de Fontes Externas (Exportify CSV & ListenBrainz)** `[Prioridade: Alta]`
+* [x] **Issue 1.2 — Conectores de Fontes Externas (Exportify CSV & ListenBrainz)** `[Prioridade: Alta]`
   * **Descrição:** Criar módulos de ingestão para importar playlists/curtidas via CSV do Exportify e histórico de reprodução (*listens* / *top recordings*) via API gratuita do ListenBrainz.
   * **Critério de Aceite:** Padronizar todas as fontes (MP3, Exportify, ListenBrainz) em um schema unificado (`track_id`, `artist`, `title`, `album`, `source`, `playcount`), aplicando deduplicação com `rapidfuzz` para evitar faixas repetidas entre fontes.
 

@@ -13,6 +13,7 @@ import requests
 logger = logging.getLogger(__name__)
 
 DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+LISTENBRAINZ_BASE_URL = "https://api.listenbrainz.org/1"
 
 
 def _query_deezer(
@@ -117,3 +118,157 @@ def download_deezer_preview(
         if dest_path.exists():
             dest_path.unlink(missing_ok=True)
         return None
+
+
+def fetch_listenbrainz_top_recordings(
+    username: str,
+    *,
+    time_range: str = "all_time",
+    limit: int = 200,
+    session: requests.Session | None = None,
+    timeout: float = 15.0,
+) -> list[dict[str, Any]]:
+    """Busca as faixas mais ouvidas de um usuário público no ListenBrainz
+
+    Retorna uma lista de dicionários com `artist`, `title`, `album` e `playcount`
+    """
+    clean_user = username.strip()
+    if not clean_user:
+        return []
+
+    client = session or requests
+    url = f"{LISTENBRAINZ_BASE_URL}/stats/user/{clean_user}/recordings"
+    results: list[dict[str, Any]] = []
+    offset = 0
+
+    while len(results) < limit:
+        page_size = min(100, limit - len(results))
+        try:
+            response = client.get(
+                url,
+                params={"range": time_range, "count": page_size, "offset": offset},
+                timeout=timeout,
+            )
+            if response.status_code == 204:
+                logger.info(
+                    "ListenBrainz sem estatísticas calculadas para '%s' (HTTP 204).",
+                    clean_user,
+                )
+                break
+            response.raise_for_status()
+            payload = response.json().get("payload", {})
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning(
+                "Falha ao consultar top recordings do ListenBrainz para '%s': %s",
+                clean_user,
+                exc,
+            )
+            break
+
+        recordings = payload.get("recordings", [])
+        if not recordings:
+            break
+
+        for rec in recordings:
+            title = str(rec.get("track_name") or "").strip()
+            artist = str(rec.get("artist_name") or "").strip()
+            if not title:
+                continue
+            album = str(rec.get("release_name") or "").strip() or None
+            playcount = int(rec.get("listen_count") or 1)
+            results.append(
+                {
+                    "artist": artist or None,
+                    "title": title,
+                    "album": album,
+                    "playcount": playcount,
+                    "duration": None,
+                }
+            )
+
+        if len(recordings) < page_size:
+            break
+        offset += len(recordings)
+
+    return results[:limit]
+
+
+def fetch_listenbrainz_recent_listens(
+    username: str,
+    *,
+    count: int = 200,
+    session: requests.Session | None = None,
+    timeout: float = 15.0,
+) -> list[dict[str, Any]]:
+    """Busca o histórico recente de reproduções (listens) de um usuário no ListenBrainz"""
+    clean_user = username.strip()
+    if not clean_user:
+        return []
+
+    client = session or requests
+    url = f"{LISTENBRAINZ_BASE_URL}/user/{clean_user}/listens"
+    raw_listens: list[dict[str, Any]] = []
+    max_ts: int | None = None
+
+    while len(raw_listens) < count:
+        page_size = min(100, count - len(raw_listens))
+        params: dict[str, Any] = {"count": page_size}
+        if max_ts is not None:
+            params["max_ts"] = max_ts
+
+        try:
+            response = client.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+            payload = response.json().get("payload", {})
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning(
+                "Falha ao consultar listens recentes do ListenBrainz para '%s': %s",
+                clean_user,
+                exc,
+            )
+            break
+
+        listens = payload.get("listens", [])
+        if not listens:
+            break
+
+        raw_listens.extend(listens)
+        timestamps = [
+            int(item["listened_at"])
+            for item in listens
+            if item.get("listened_at") is not None
+        ]
+        if not timestamps or len(listens) < page_size:
+            break
+        max_ts = min(timestamps)
+
+    aggregated: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in raw_listens[:count]:
+        meta = item.get("track_metadata") or {}
+        title = str(meta.get("track_name") or "").strip()
+        artist = str(meta.get("artist_name") or "").strip()
+        if not title:
+            continue
+
+        album = str(meta.get("release_name") or "").strip() or None
+        additional = meta.get("additional_info") or {}
+        duration_ms = additional.get("duration_ms")
+        duration = round(float(duration_ms) / 1000.0, 2) if duration_ms else None
+
+        key = (artist.lower(), title.lower())
+        if key not in aggregated:
+            aggregated[key] = {
+                "artist": artist or None,
+                "title": title,
+                "album": album,
+                "playcount": 1,
+                "duration": duration,
+            }
+        else:
+            aggregated[key]["playcount"] += 1
+            if not aggregated[key]["album"] and album:
+                aggregated[key]["album"] = album
+            if aggregated[key]["duration"] is None and duration is not None:
+                aggregated[key]["duration"] = duration
+
+    return list(aggregated.values())
