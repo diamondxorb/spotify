@@ -1,0 +1,23 @@
+# Camada 1 — Ingestão, Metadados e Config
+mutagen>=1.47.0
+pandas>=2.1.0
+python-dotenv>=1.0.0
+pyarrow>=15.0.0
+rapidfuzz>=3.6.0
+requests>=2.31.0
+
+# Camada 1/2 — Extração Acústica (MIR)
+librosa>=0.10.1
+soundfile>=0.12.1
+numpy>=1.26.0
+
+# Camada 2/3 — ML, Clusterização e Avaliação
+scikit-learn>=1.4.0
+hdbscan>=0.8.33
+
+# Camada 5 — App & Visualização
+streamlit>=1.32.0
+plotly>=5.20.0
+
+# Testes
+pytest>=8.0.0

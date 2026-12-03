@@ -6,7 +6,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
 
 > **Objetivo:** Unificar a biblioteca pessoal a partir de múltiplas fontes (MP3s locais, CSV do Exportify e histórico do Last.fm) em um dataset estruturado, enriquecido e persistido com cache.
 
-* [ ] **Issue 1.1 — Scanner de MP3 e Leitura de Metadados** `[Prioridade: Alta]`
+* [x] **Issue 1.1 — Scanner de MP3 e Leitura de Metadados** `[Prioridade: Alta]`
   * **Descrição:** Criar script com `mutagen` para percorrer recursivamente a pasta de MP3s e extrair `title`, `artist`, `album`, `year`, `genre` e `duration`.
   * **Critério de Aceite:** Lidar com arquivos sem tags ID3 (usando fallback pelo nome do arquivo) e gerar um DataFrame limpo sem interromper a execução em arquivos corrompidos.
 
