@@ -4,38 +4,38 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
 
 ## Epic 1: Ingestão Multi-Fonte & Extração de Áudio (Camada 1)
 
-> **Objetivo:** Unificar a biblioteca pessoal a partir de múltiplas fontes (MP3s locais, CSV do Exportify e histórico do Last.fm) em um dataset estruturado, enriquecido e persistido com cache.
+> **Objetivo:** Unificar a biblioteca pessoal a partir de múltiplas fontes (MP3s locais, CSV do Exportify e histórico do ListenBrainz) em um dataset estruturado, enriquecido e persistido com cache.
 
 * [x] **Issue 1.1 — Scanner de MP3 e Leitura de Metadados** `[Prioridade: Alta]`
   * **Descrição:** Criar script com `mutagen` para percorrer recursivamente a pasta de MP3s e extrair `title`, `artist`, `album`, `year`, `genre` e `duration`.
   * **Critério de Aceite:** Lidar com arquivos sem tags ID3 (usando fallback pelo nome do arquivo) e gerar um DataFrame limpo sem interromper a execução em arquivos corrompidos.
 
-* [ ] **Issue 1.2 — Conectores de Fontes Externas (Exportify CSV & Last.fm)** `[Prioridade: Alta]`
-  * **Descrição:** Criar módulos de ingestão para importar playlists/curtidas via CSV do Exportify e histórico de reprodução (*scrobbles* / *top tracks*) via API do Last.fm (`user.getTopTracks` / `user.getRecentTracks`).
-  * **Critério de Aceite:** Padronizar todas as fontes (MP3, Exportify, Last.fm) em um schema unificado (`track_id`, `artist`, `title`, `album`, `source`, `playcount`), aplicando deduplicação com `rapidfuzz` para evitar faixas repetidas entre fontes.
+* [ ] **Issue 1.2 — Conectores de Fontes Externas (Exportify CSV & ListenBrainz)** `[Prioridade: Alta]`
+  * **Descrição:** Criar módulos de ingestão para importar playlists/curtidas via CSV do Exportify e histórico de reprodução (*listens* / *top recordings*) via API gratuita do ListenBrainz.
+  * **Critério de Aceite:** Padronizar todas as fontes (MP3, Exportify, ListenBrainz) em um schema unificado (`track_id`, `artist`, `title`, `album`, `source`, `playcount`), aplicando deduplicação com `rapidfuzz` para evitar faixas repetidas entre fontes.
 
 * [x] **Issue 1.3 — Pipeline de Extração Acústica (`librosa` + Fallback Deezer)** `[Prioridade: Alta]`
-  * **Descrição:** Implementar extrator acústico (BPM, RMS, centroide espectral, *Zero-Crossing Rate*, MFCCs e Chroma) que lê diretamente o arquivo MP3 quando disponível localmente e busca o *preview* de 30s na API da Deezer para faixas vindas apenas do Exportify ou Last.fm.
+  * **Descrição:** Implementar extrator acústico (BPM, RMS, centroide espectral, *Zero-Crossing Rate*, MFCCs e Chroma) que lê diretamente o arquivo MP3 quando disponível localmente e busca o *preview* de 30s na API da Deezer para faixas vindas apenas do Exportify ou ListenBrainz.
   * **Critério de Aceite:** Padronizar a taxa de amostragem e recortar um trecho central de 30s dos MP3s locais para garantir comparabilidade direta com os *previews* da Deezer.
 
-* [ ] **Issue 1.4 — Enriquecimento Semântico via Last.fm** `[Prioridade: Média]`
-  * **Descrição:** Integrar endpoints `track.getTopTags` e `artist.getTopTags` do Last.fm com tratamento de *rate limit*.
-  * **Critério de Aceite:** Retornar as Top-5 tags relevantes por faixa, usando a tag de gênero local do MP3 ou metadados do Exportify apenas como *fallback*.
+* [ ] **Issue 1.4 — Enriquecimento Semântico via MusicBrainz** `[Prioridade: Média]`
+  * **Descrição:** Integrar a API aberta do MusicBrainz (`recording` e `artist` com `inc=tags+genres`) com respeito ao *rate limit* (1 req/s) e `User-Agent` apropriado.
+  * **Critério de Aceite:** Retornar as Top-5 tags relevantes por faixa, usando a tag de gênero local do MP3, metadados do Exportify ou TheAudioDB como *fallback*.
 
 * [ ] **Issue 1.5 — Persistência e Cache Incremental** `[Prioridade: Média]`
   * **Descrição:** Salvar o dataset processado em `.parquet` (ou SQLite) usando um identificador único por faixa/hash do arquivo.
-  * **Critério de Aceite:** Ao adicionar novos MP3s, importar um novo CSV ou atualizar o Last.fm, apenas as faixas inéditas são processadas.
+  * **Critério de Aceite:** Ao adicionar novos MP3s, importar um novo CSV ou atualizar o ListenBrainz, apenas as faixas inéditas são processadas.
 
 ## Epic 2: Perfilamento do Gosto & EDA
 
 > **Objetivo:** Entender a estrutura da biblioteca unificada e modelar os diferentes perfis ("vibes") do usuário.
 
 * [ ] **Issue 2.1 — Análise Exploratória (EDA)** `[Prioridade: Média]`
-  * **Descrição:** Criar notebook `01_eda_library.ipynb` explorando distribuição de BPM, energia, artistas mais recorrentes, décadas, nuvem de tags e a sobreposição entre as fontes (MP3 vs. Exportify vs. Last.fm).
+  * **Descrição:** Criar notebook `01_eda_library.ipynb` explorando distribuição de BPM, energia, artistas mais recorrentes, décadas, nuvem de tags e a sobreposição entre as fontes (MP3 vs. Exportify vs. ListenBrainz).
   * **Critério de Aceite:** Gráficos salvos e documentados com insights reais sobre o gosto musical da biblioteca.
 
 * [ ] **Issue 2.2 — Engenharia de Features e Vetorização** `[Prioridade: Alta]`
-  * **Descrição:** Normalizar features acústicas (`StandardScaler`) e vetorizar tags do Last.fm (TF-IDF), combinando ambos em um vetor de representação por música (opcionalmente ponderando por `playcount` ou curadoria manual do MP3).
+  * **Descrição:** Normalizar features acústicas (`StandardScaler`) e vetorizar tags semânticas do MusicBrainz (TF-IDF), combinando ambos em um vetor de representação por música (opcionalmente ponderando por `playcount` ou curadoria manual do MP3).
   * **Critério de Aceite:** Pipeline reprodutível (`scikit-learn` `Pipeline`/`ColumnTransformer`) salvo para transformar novas músicas candidatas na mesma escala.
 
 * [ ] **Issue 2.3 — Clusterização de "Vibes"** `[Prioridade: Alta]`
@@ -46,8 +46,8 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
 
 > **Objetivo:** Coletar músicas fora da biblioteca unificada que tenham potencial de recomendação.
 
-* [ ] **Issue 3.1 — Coleta de Candidatas via Filtragem Colaborativa** `[Prioridade: Alta]`
-  * **Descrição:** Consultar `track.getSimilar` e `artist.getSimilar` no Last.fm a partir das faixas/artistas da biblioteca para montar um pool de candidatas com score colaborativo.
+* [ ] **Issue 3.1 — Coleta de Candidatas via Filtragem Colaborativa (ListenBrainz & Deezer)** `[Prioridade: Alta]`
+  * **Descrição:** Consultar artistas similares no ListenBrainz Labs API e artistas relacionados + top faixas na Deezer (`/artist/{id}/related` e `/artist/{id}/top`) a partir da biblioteca para montar um pool de candidatas com score colaborativo, preview e capa.
   * **Critério de Aceite:** Pool estruturado com pelo menos 300–500 faixas candidatas únicas salvas em cache.
 
 * [ ] **Issue 3.2 — Deduplicação e Filtro de Biblioteca** `[Prioridade: Média]`

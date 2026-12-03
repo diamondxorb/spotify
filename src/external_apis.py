@@ -1,4 +1,4 @@
-"""Integrações com APIs externas (Deezer para previews de 30s e futuramente Last.fm)"""
+"""Integrações com APIs externas gratuitas (Deezer, ListenBrainz e MusicBrainz)"""
 
 from __future__ import annotations
 

@@ -13,12 +13,12 @@ O objetivo é descobrir novas músicas alinhadas ao gosto do usuário combinando
 flowchart TD
     A[Pasta Local de MP3s] --> B[Extração de Metadados - Mutagen]
     A --> C[Extração Acústica - Librosa]
-    B --> D[Enriquecimento de Tags - Last.fm API]
+    B --> D[Enriquecimento de Tags - MusicBrainz API]
     C --> E[(Dataset Local - Parquet/SQLite)]
     D --> E
 
     E --> F[Vetorização & Clusterização de Vibes]
-    B --> G[Candidate Generation - Last.fm Similar]
+    B --> G[Candidate Generation - ListenBrainz & Deezer]
     G --> H[Filtro & Deduplicação - RapidFuzz]
     H --> I[Download de Previews 30s - Deezer API]
     I --> J[Extração Acústica das Candidatas]
@@ -34,13 +34,13 @@ flowchart TD
 
 ### 1. Ingestão Local & Perfilamento (Content-Based)
 - **Áudio Bruto:** Extração de descritores acústicos via `librosa`, incluindo andamento (BPM), energia (RMS), centroide espectral (brilho), *Zero-Crossing Rate*, MFCCs (timbre) e Chroma (harmonia).
-- **Semântica:** Coleta de tags de gênero e atmosfera (*mood*) via API do Last.fm, vetorizadas com TF-IDF.
+- **Semântica:** Coleta de tags de gênero e atmosfera (*mood*) via API aberta do MusicBrainz (com fallback de gênero local / TheAudioDB), vetorizadas com TF-IDF.
 - **Clusterização de "Vibes":** Como preferências musicais são multifacetadas, as faixas locais são agrupadas (K-Means / HDBSCAN) para representar diferentes perfis de gosto em vez de uma única média global.
 
 ### 2. Geração de Candidatas (Collaborative Filtering)
-- Utiliza o grafo de similaridade do Last.fm (`track.getSimilar` e `artist.getSimilar`) para coletar faixas fora da biblioteca local.
+- Utiliza o grafo de similaridade colaborativa do ListenBrainz e artistas relacionados da Deezer (`/artist/{id}/related` + `/top`) para coletar faixas fora da biblioteca local.
 - Remove duplicatas e variações de escrita via *fuzzy matching* (`rapidfuzz`).
-- Baixa *previews* de 30 segundos via API pública da Deezer para extrair o mesmo vetor acústico das músicas candidatas.
+- Baixa *previews* de 30 segundos (e capas de álbum) via API pública da Deezer para extrair o mesmo vetor acústico das músicas candidatas.
 
 ### 3. Ranking Híbrido & Diversidade
 Cada música candidata $i$ recebe uma pontuação final que balanceia o sinal colaborativo e a aderência acústica/semântica ao cluster mais próximo do usuário:
@@ -57,7 +57,7 @@ A validação é conduzida via *hold-out* (ocultando 20% da biblioteca local com
 | Modelo | Precision@10 | Recall@10 | NDCG@10 | Intra-List Diversity (ILD) |
 | :--- | :---: | :---: | :---: | :---: |
 | Content-Based (Áudio + Tags) | *Em breve* | *Em breve* | *Em breve* | *Em breve* |
-| Collaborative Filtering (Last.fm) | *Em breve* | *Em breve* | *Em breve* | *Em breve* |
+| Collaborative Filtering (ListenBrainz/Deezer) | *Em breve* | *Em breve* | *Em breve* | *Em breve* |
 | **Híbrido (Proposto)** | *Em breve* | *Em breve* | *Em breve* | *Em breve* |
 
 
@@ -74,7 +74,7 @@ hybrid-music-recsys/
 ├── src/
 │   ├── ingestion.py             # Scanner MP3 (mutagen) e cache
 │   ├── audio_features.py        # Pipeline de extração acústica (librosa)
-│   ├── external_apis.py         # Integração Last.fm e Deezer (previews)
+│   ├── external_apis.py         # Integração Deezer, ListenBrainz e MusicBrainz
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── app.py                       # Interface interativa em Streamlit
@@ -88,7 +88,7 @@ hybrid-music-recsys/
 - **Linguagem:** Python 3.10+
 - **Áudio & Metadados:** `librosa`, `mutagen`, `soundfile`
 - **Ciência de Dados & ML:** `pandas`, `numpy`, `scikit-learn`, `hdbscan`, `rapidfuzz`
-- **APIs Externas:** Last.fm API (tags e similaridade), Deezer API (*previews* de áudio)
+- **APIs Externas (100% gratuitas):** ListenBrainz API (histórico de escuta e artistas similares), MusicBrainz API (tags semânticas), Deezer API (*previews* de áudio, artistas relacionados e capas)
 - **Visualização & App:** `streamlit`, `plotly`
 
 
@@ -102,10 +102,10 @@ hybrid-music-recsys/
    ```
 
 2. **Configure as variáveis de ambiente:**
-   Crie um arquivo `.env` na raiz do projeto com sua chave gratuita da API do Last.fm:
+   Crie um arquivo `.env` na raiz do projeto (veja `.env.example`):
    ```env
-   LASTFM_API_KEY=sua_chave_aqui
    MP3_LIBRARY_PATH=/caminho/para/sua/pasta/de/mp3
+   LISTENBRAINZ_USERNAME=seu_usuario_opcional
    ```
 
 3. **Execute o pipeline de ingestão e inicie o app:**
