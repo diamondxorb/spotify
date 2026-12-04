@@ -2,18 +2,55 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import json
 import logging
+import os
+import re
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import requests
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
 DEEZER_SEARCH_URL = "https://api.deezer.com/search"
 LISTENBRAINZ_BASE_URL = "https://api.listenbrainz.org/1"
+MUSICBRAINZ_BASE_URL = "https://musicbrainz.org/ws/2"
+THEAUDIODB_SEARCH_URL = "https://www.theaudiodb.com/api/v1/json/123/search.php"
+
+DEFAULT_MB_USER_AGENT = (
+    "HybridMusicRecSys/0.1 (https://github.com/hybrid-music-recsys)"
+)
+DEFAULT_ARTIST_TAGS_CACHE = Path("data/raw/musicbrainz_artist_tags_cache.json")
+DEFAULT_UNIFIED_INPUT = Path("data/processed/unified_library.parquet")
+
+_NOISY_TAGS = {
+    "seen live",
+    "favorite",
+    "favorites",
+    "favourite",
+    "favourites",
+    "my music",
+    "under 2000 listeners",
+    "awesome",
+    "love",
+    "loved",
+    "beautiful",
+    "best",
+    "good",
+    "cool",
+    "check out",
+    "spotify",
+}
+_PURE_DIGITS_RE = re.compile(r"^\d+$")
+_LAST_MB_CALL_TS = 0.0
 
 
 def _query_deezer(
@@ -272,3 +309,537 @@ def fetch_listenbrainz_recent_listens(
                 aggregated[key]["duration"] = duration
 
     return list(aggregated.values())
+
+
+def _mb_headers(user_agent: str | None = None) -> dict[str, str]:
+    ua = user_agent or os.getenv("MUSICBRAINZ_USER_AGENT") or DEFAULT_MB_USER_AGENT
+    return {"User-Agent": ua, "Accept": "application/json"}
+
+
+def _respect_musicbrainz_rate_limit(
+    min_interval: float = 1.05,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Respeita o rate limit oficial do MusicBrainz (máx. 1 req/s)"""
+    global _LAST_MB_CALL_TS
+    if min_interval <= 0:
+        return
+    now = time.monotonic()
+    elapsed = now - _LAST_MB_CALL_TS
+    if _LAST_MB_CALL_TS > 0 and elapsed < min_interval:
+        sleep_fn(min_interval - elapsed)
+    _LAST_MB_CALL_TS = time.monotonic()
+
+
+def clean_and_rank_tags(
+    raw_items: list[dict[str, Any]] | list[str],
+    *,
+    top_n: int = 5,
+) -> list[str]:
+    """Normaliza, filtra ruído e retorna até `top_n` tags únicas ordenadas por relevância"""
+    scored: dict[str, int] = {}
+
+    for item in raw_items:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip().lower()
+            try:
+                count = int(item.get("count", 1))
+            except (TypeError, ValueError):
+                count = 1
+        else:
+            name = str(item or "").strip().lower()
+            count = 1
+
+        if not name or len(name) < 2:
+            continue
+        if name in _NOISY_TAGS or _PURE_DIGITS_RE.match(name):
+            continue
+        if count <= 0:
+            continue
+
+        scored[name] = max(scored.get(name, 0), count)
+
+    ordered = sorted(scored.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [tag for tag, _ in ordered[:top_n]]
+
+
+def _extract_primary_artist(artist: str | None) -> str:
+    if not artist or (isinstance(artist, float) and pd.isna(artist)):
+        return ""
+    return str(artist).split(",")[0].split(";")[0].strip()
+
+
+def _mb_get_json(
+    url: str,
+    params: dict[str, Any],
+    *,
+    session: requests.Session | None = None,
+    user_agent: str | None = None,
+    timeout: float = 12.0,
+    rate_limit_seconds: float = 1.15,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict[str, Any] | None:
+    client = session or requests
+    backoff_delays = (2.0, 5.0, 10.0)
+
+    for attempt in range(len(backoff_delays) + 1):
+        _respect_musicbrainz_rate_limit(min_interval=rate_limit_seconds, sleep_fn=sleep_fn)
+        try:
+            response = client.get(
+                url,
+                params={**params, "fmt": "json"},
+                headers=_mb_headers(user_agent),
+                timeout=timeout,
+            )
+            if response.status_code == 503 and attempt < len(backoff_delays):
+                wait_s = backoff_delays[attempt]
+                logger.warning(
+                    "MusicBrainz rate limit (503). Aguardando %.0fs (tentativa %d/%d)...",
+                    wait_s,
+                    attempt + 1,
+                    len(backoff_delays),
+                )
+                sleep_fn(wait_s)
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            return payload if isinstance(payload, dict) else None
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Falha ao consultar MusicBrainz (%s): %s", url, exc)
+            return None
+
+    return None
+
+
+def fetch_musicbrainz_artist_tags(
+    artist: str | None,
+    *,
+    top_n: int = 5,
+    session: requests.Session | None = None,
+    user_agent: str | None = None,
+    rate_limit_seconds: float = 1.05,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Busca as Top-N tags/gêneros de um artista na API aberta do MusicBrainz"""
+    primary = _extract_primary_artist(artist)
+    if not primary:
+        return []
+
+    search_payload = _mb_get_json(
+        f"{MUSICBRAINZ_BASE_URL}/artist",
+        {"query": f'artist:"{primary}"', "limit": 3},
+        session=session,
+        user_agent=user_agent,
+        rate_limit_seconds=rate_limit_seconds,
+        sleep_fn=sleep_fn,
+    )
+    if not search_payload:
+        return []
+
+    artists = search_payload.get("artists") or []
+    if not artists:
+        return []
+
+    best = artists[0]
+    raw_tags = list(best.get("genres") or []) + list(best.get("tags") or [])
+    cleaned = clean_and_rank_tags(raw_tags, top_n=top_n)
+    if cleaned:
+        return cleaned
+
+    mbid = best.get("id")
+    if not mbid:
+        return []
+
+    detail_payload = _mb_get_json(
+        f"{MUSICBRAINZ_BASE_URL}/artist/{mbid}",
+        {"inc": "tags+genres"},
+        session=session,
+        user_agent=user_agent,
+        rate_limit_seconds=rate_limit_seconds,
+        sleep_fn=sleep_fn,
+    )
+    if not detail_payload:
+        return []
+
+    detail_tags = list(detail_payload.get("genres") or []) + list(detail_payload.get("tags") or [])
+    return clean_and_rank_tags(detail_tags, top_n=top_n)
+
+
+def fetch_musicbrainz_recording_tags(
+    artist: str | None,
+    title: str | None,
+    *,
+    top_n: int = 5,
+    session: requests.Session | None = None,
+    user_agent: str | None = None,
+    rate_limit_seconds: float = 1.05,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Busca as Top-N tags/gêneros de uma gravação (faixa) na API aberta do MusicBrainz"""
+    clean_title = (title or "").strip()
+    primary_artist = _extract_primary_artist(artist)
+    if not clean_title:
+        return []
+
+    query = (
+        f'recording:"{clean_title}" AND artist:"{primary_artist}"'
+        if primary_artist
+        else f'recording:"{clean_title}"'
+    )
+    search_payload = _mb_get_json(
+        f"{MUSICBRAINZ_BASE_URL}/recording",
+        {"query": query, "limit": 3},
+        session=session,
+        user_agent=user_agent,
+        rate_limit_seconds=rate_limit_seconds,
+        sleep_fn=sleep_fn,
+    )
+    if not search_payload:
+        return []
+
+    recordings = search_payload.get("recordings") or []
+    if not recordings:
+        return []
+
+    best = recordings[0]
+    raw_tags = list(best.get("genres") or []) + list(best.get("tags") or [])
+    cleaned = clean_and_rank_tags(raw_tags, top_n=top_n)
+    if cleaned:
+        return cleaned
+
+    mbid = best.get("id")
+    if not mbid:
+        return []
+
+    detail_payload = _mb_get_json(
+        f"{MUSICBRAINZ_BASE_URL}/recording/{mbid}",
+        {"inc": "tags+genres"},
+        session=session,
+        user_agent=user_agent,
+        rate_limit_seconds=rate_limit_seconds,
+        sleep_fn=sleep_fn,
+    )
+    if not detail_payload:
+        return []
+
+    detail_tags = list(detail_payload.get("genres") or []) + list(detail_payload.get("tags") or [])
+    return clean_and_rank_tags(detail_tags, top_n=top_n)
+
+
+def fetch_theaudiodb_artist_tags(
+    artist: str | None,
+    *,
+    session: requests.Session | None = None,
+    timeout: float = 10.0,
+) -> list[str]:
+    """Fallback gratuito via TheAudioDB para obter gênero, estilo e mood de um artista"""
+    primary = _extract_primary_artist(artist)
+    if not primary:
+        return []
+
+    client = session or requests
+    try:
+        response = client.get(
+            THEAUDIODB_SEARCH_URL,
+            params={"s": primary},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Falha ao consultar TheAudioDB para '%s': %s", primary, exc)
+        return []
+
+    artists = payload.get("artists") if isinstance(payload, dict) else None
+    if not artists:
+        return []
+
+    first = artists[0]
+    raw_values: list[str] = []
+    for field in ("strGenre", "strStyle", "strMood"):
+        val = first.get(field)
+        if val and str(val).strip() and str(val).strip().lower() != "none":
+            for part in re.split(r"[/,;]", str(val)):
+                if part.strip():
+                    raw_values.append(part.strip())
+
+    return clean_and_rank_tags(raw_values, top_n=5)
+
+
+def _split_local_genre_fallback(local_genre: str | None) -> list[str]:
+    if not local_genre or (isinstance(local_genre, float) and pd.isna(local_genre)):
+        return []
+    parts = [p.strip() for p in re.split(r"[/,;]", str(local_genre)) if p.strip()]
+    return clean_and_rank_tags(parts, top_n=5)
+
+
+def get_track_semantic_tags(
+    *,
+    artist: str | None,
+    title: str | None = None,
+    local_genre: str | None = None,
+    top_n: int = 5,
+    include_recording: bool = False,
+    use_theaudiodb_fallback: bool = True,
+    artist_cache: dict[str, list[str]] | None = None,
+    session: requests.Session | None = None,
+    rate_limit_seconds: float = 1.05,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[list[str], str]:
+    """Retorna `(top_tags, tag_source)` para uma faixa usando MusicBrainz + fallbacks
+
+    Ordem de prioridade:
+    1. MusicBrainz (`recording` se `include_recording=True` + `artist` com cache)
+    2. TheAudioDB (gênero/estilo/mood do artista)
+    3. Gênero local do MP3 / Exportify
+    """
+    tags: list[str] = []
+    sources_used: list[str] = []
+
+    if include_recording and title:
+        rec_tags = fetch_musicbrainz_recording_tags(
+            artist,
+            title,
+            top_n=top_n,
+            session=session,
+            rate_limit_seconds=rate_limit_seconds,
+            sleep_fn=sleep_fn,
+        )
+        if rec_tags:
+            tags.extend(rec_tags)
+            sources_used.append("musicbrainz_recording")
+
+    primary_artist = _extract_primary_artist(artist)
+    cache_key = primary_artist.lower()
+    artist_tags: list[str] = []
+
+    if primary_artist:
+        if artist_cache is not None and cache_key in artist_cache:
+            artist_tags = list(artist_cache[cache_key])
+        else:
+            artist_tags = fetch_musicbrainz_artist_tags(
+                primary_artist,
+                top_n=top_n,
+                session=session,
+                rate_limit_seconds=rate_limit_seconds,
+                sleep_fn=sleep_fn,
+            )
+            if not artist_tags and use_theaudiodb_fallback:
+                artist_tags = fetch_theaudiodb_artist_tags(primary_artist, session=session)
+                if artist_tags:
+                    sources_used.append("theaudiodb")
+            if artist_cache is not None:
+                artist_cache[cache_key] = list(artist_tags)
+
+        if artist_tags and "theaudiodb" not in sources_used:
+            sources_used.append("musicbrainz_artist")
+
+    for tag in artist_tags:
+        if tag not in tags:
+            tags.append(tag)
+
+    if tags:
+        return tags[:top_n], "+".join(dict.fromkeys(sources_used))
+
+    local_tags = _split_local_genre_fallback(local_genre)
+    if local_tags:
+        return local_tags[:top_n], "local_genre"
+
+    return [], "none"
+
+
+def enrich_dataframe_with_tags(
+    tracks_df: pd.DataFrame,
+    *,
+    top_n: int = 5,
+    include_recording: bool = False,
+    use_theaudiodb_fallback: bool = True,
+    artist_cache_path: str | Path | None = DEFAULT_ARTIST_TAGS_CACHE,
+    output_path: str | Path | None = None,
+    checkpoint_every: int = 20,
+    rate_limit_seconds: float = 1.15,
+    max_artists: int | None = None,
+    retry_empty: bool = False,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> pd.DataFrame:
+    """Enriquece um DataFrame de faixas com colunas `tags` (Top-5 separadas por vírgula) e `tag_source`
+
+    Mantém cache persistente por artista em JSON para acelerar reexecuções e respeitar 1 req/s
+    """
+    cache_file = Path(artist_cache_path) if artist_cache_path else None
+    artist_cache: dict[str, list[str]] = {}
+    if cache_file and cache_file.exists():
+        try:
+            loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                artist_cache = {
+                    str(k): list(v)
+                    for k, v in loaded.items()
+                    if not (retry_empty and len(v) == 0)
+                }
+            logger.info("Cache de tags carregado de %s (%d artistas).", cache_file, len(artist_cache))
+        except (OSError, ValueError) as exc:
+            logger.warning("Não foi possível ler cache %s: %s", cache_file, exc)
+
+    work = tracks_df.copy()
+    work["_primary_artist"] = work["artist"].map(_extract_primary_artist)
+    if "playcount" in work.columns:
+        artist_order = (
+            work[work["_primary_artist"] != ""]
+            .groupby("_primary_artist", sort=False)["playcount"]
+            .sum()
+            .sort_values(ascending=False)
+            .index.tolist()
+        )
+    else:
+        artist_order = [a for a in work["_primary_artist"].unique().tolist() if a]
+
+    work = work.drop(columns=["_primary_artist"])
+    unique_artists = artist_order
+    missing_artists = [a for a in unique_artists if a.lower() not in artist_cache]
+    if max_artists is not None and max_artists > 0:
+        missing_artists = missing_artists[:max_artists]
+    logger.info(
+        "Enriquecimento semântico: %d faixas, %d artistas únicos (%d novos para consultar)",
+        len(work),
+        len(unique_artists),
+        len(missing_artists),
+    )
+
+    with requests.Session() as session:
+        # Passo 1: preencher cache de artistas novos (com checkpoint periódico)
+        for idx, artist_name in enumerate(missing_artists, start=1):
+            key = artist_name.lower()
+            tags = fetch_musicbrainz_artist_tags(
+                artist_name,
+                top_n=top_n,
+                session=session,
+                rate_limit_seconds=rate_limit_seconds,
+                sleep_fn=sleep_fn,
+            )
+            if not tags and use_theaudiodb_fallback:
+                tags = fetch_theaudiodb_artist_tags(artist_name, session=session)
+            artist_cache[key] = tags
+
+            if idx % 10 == 0 or idx == len(missing_artists):
+                logger.info(
+                    "Progresso MusicBrainz (artistas): %d/%d consultados.",
+                    idx,
+                    len(missing_artists),
+                )
+            if cache_file and checkpoint_every > 0 and idx % checkpoint_every == 0:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(
+                    json.dumps(artist_cache, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+
+        if cache_file:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps(artist_cache, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        # Passo 2: aplicar Top-5 tags em cada faixa usando o cache já preenchido
+        tags_col: list[str] = []
+        source_col: list[str] = []
+        lookup_cache = {
+            **{a.lower(): [] for a in unique_artists if a.lower() not in artist_cache},
+            **artist_cache,
+        }
+        for row in work.to_dict(orient="records"):
+            row_tags, tag_source = get_track_semantic_tags(
+                artist=row.get("artist"),
+                title=row.get("title"),
+                local_genre=row.get("genre"),
+                top_n=top_n,
+                include_recording=include_recording,
+                use_theaudiodb_fallback=use_theaudiodb_fallback,
+                artist_cache=lookup_cache,
+                session=session,
+                rate_limit_seconds=rate_limit_seconds,
+                sleep_fn=sleep_fn,
+            )
+            tags_col.append(", ".join(row_tags))
+            source_col.append(tag_source)
+
+    work["tags"] = tags_col
+    work["tag_source"] = source_col
+
+    if output_path:
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        work.to_parquet(out, index=False)
+        logger.info("Dataset com tags semânticas salvo em %s (%d faixas).", out, len(work))
+
+    return work
+
+
+def main() -> None:
+    """CLI: `python -m src.external_apis --enrich-tags [--input ...] [--output ...]`"""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    load_dotenv()
+
+    parser = argparse.ArgumentParser(
+        description="Enriquecimento semântico de tags via MusicBrainz + fallback TheAudioDB/gênero local."
+    )
+    parser.add_argument(
+        "--enrich-tags",
+        action="store_true",
+        help="Enriquece o dataset Parquet com Top-5 tags semânticas por faixa.",
+    )
+    parser.add_argument(
+        "--input",
+        type=str,
+        default=str(DEFAULT_UNIFIED_INPUT),
+        help=f"Dataset Parquet de entrada (padrão: {DEFAULT_UNIFIED_INPUT}).",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=str(DEFAULT_UNIFIED_INPUT),
+        help=f"Dataset Parquet de saída (padrão: {DEFAULT_UNIFIED_INPUT}).",
+    )
+    parser.add_argument(
+        "--recording-tags",
+        action="store_true",
+        help="Também consulta tags por gravação individual no MusicBrainz (mais lento).",
+    )
+    parser.add_argument(
+        "--max-artists",
+        type=int,
+        default=None,
+        help="Limita quantos artistas novos consultar nesta execução (ordenados por maior playcount).",
+    )
+    parser.add_argument(
+        "--retry-empty",
+        action="store_true",
+        help="Reconsulta artistas que ficaram sem tags em execuções anteriores.",
+    )
+    args = parser.parse_args()
+
+    if not args.enrich_tags:
+        parser.print_help()
+        return
+
+    input_path = Path(args.input)
+    if not input_path.exists():
+        parser.error(f"Arquivo de entrada não encontrado: {input_path}")
+
+    df = pd.read_parquet(input_path)
+    enriched = enrich_dataframe_with_tags(
+        df,
+        include_recording=args.recording_tags,
+        max_artists=args.max_artists,
+        retry_empty=args.retry_empty,
+        output_path=args.output,
+    )
+    with_tags = int((enriched["tags"].astype(str).str.len() > 0).sum())
+    print(f"\nEnriquecimento concluído! {with_tags}/{len(enriched)} faixas com tags salvas em {args.output}")
+    print("\nAmostra:")
+    print(enriched[["artist", "title", "tags", "tag_source"]].head(15).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()

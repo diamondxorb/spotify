@@ -18,7 +18,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Implementar extrator acústico (BPM, RMS, centroide espectral, *Zero-Crossing Rate*, MFCCs e Chroma) que lê diretamente o arquivo MP3 quando disponível localmente e busca o *preview* de 30s na API da Deezer para faixas vindas apenas do Exportify ou ListenBrainz.
   * **Critério de Aceite:** Padronizar a taxa de amostragem e recortar um trecho central de 30s dos MP3s locais para garantir comparabilidade direta com os *previews* da Deezer.
 
-* [ ] **Issue 1.4 — Enriquecimento Semântico via MusicBrainz** `[Prioridade: Média]`
+* [x] **Issue 1.4 — Enriquecimento Semântico via MusicBrainz** `[Prioridade: Média]`
   * **Descrição:** Integrar a API aberta do MusicBrainz (`recording` e `artist` com `inc=tags+genres`) com respeito ao *rate limit* (1 req/s) e `User-Agent` apropriado.
   * **Critério de Aceite:** Retornar as Top-5 tags relevantes por faixa, usando a tag de gênero local do MP3, metadados do Exportify ou TheAudioDB como *fallback*.
 
