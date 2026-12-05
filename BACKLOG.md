@@ -22,7 +22,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Integrar a API aberta do MusicBrainz (`recording` e `artist` com `inc=tags+genres`) com respeito ao *rate limit* (1 req/s) e `User-Agent` apropriado.
   * **Critério de Aceite:** Retornar as Top-5 tags relevantes por faixa, usando a tag de gênero local do MP3, metadados do Exportify ou TheAudioDB como *fallback*.
 
-* [ ] **Issue 1.5 — Persistência e Cache Incremental** `[Prioridade: Média]`
+* [x] **Issue 1.5 — Persistência e Cache Incremental** `[Prioridade: Média]`
   * **Descrição:** Salvar o dataset processado em `.parquet` (ou SQLite) usando um identificador único por faixa/hash do arquivo.
   * **Critério de Aceite:** Ao adicionar novos MP3s, importar um novo CSV ou atualizar o ListenBrainz, apenas as faixas inéditas são processadas.
 

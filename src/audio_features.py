@@ -200,11 +200,14 @@ def extract_features_dataframe(
     out_file = Path(output_path) if output_path else None
     existing_df = pd.DataFrame()
     processed_paths: set[str] = set()
+    processed_track_ids: set[str] = set()
 
     if out_file and out_file.exists():
         existing_df = pd.read_parquet(out_file)
         if "file_path" in existing_df.columns:
             processed_paths = set(existing_df["file_path"].dropna().astype(str))
+        if "track_id" in existing_df.columns:
+            processed_track_ids = set(existing_df["track_id"].dropna().astype(str))
         logger.info(
             "Cache existente carregado de %s (%d faixas já processadas).",
             out_file,
@@ -217,8 +220,12 @@ def extract_features_dataframe(
 
     with requests.Session() as session:
         for idx, row in enumerate(tracks_df.to_dict(orient="records"), start=1):
+            row_track_id = row.get("track_id")
+            if pd.notna(row_track_id) and str(row_track_id) in processed_track_ids:
+                continue
+
             row_file_path = row.get("file_path")
-            if row_file_path and str(row_file_path) in processed_paths:
+            if pd.notna(row_file_path) and str(row_file_path) in processed_paths:
                 continue
 
             duration_val = row.get("duration")

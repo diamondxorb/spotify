@@ -92,6 +92,7 @@ hybrid-music-recsys/
 │   ├── ingestion.py             # Scanner MP3, Exportify, Scrobbles, ListenBrainz e deduplicação
 │   ├── audio_features.py        # Pipeline de extração acústica (librosa + fallback Deezer)
 │   ├── external_apis.py         # Integração Deezer, ListenBrainz e MusicBrainz
+│   ├── pipeline.py              # Orquestrador incremental e persistência master (.parquet)
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── tests/                       # Testes automatizados (pytest)
@@ -128,13 +129,10 @@ hybrid-music-recsys/
    - Copie `.env.example` para `.env` e preencha `MP3_LIBRARY_PATH` (e opcionalmente `LISTENBRAINZ_USERNAME`).
    - Coloque seus CSVs do Exportify em `data/raw/exportify/` e seu CSV de scrobbles (se tiver) em `data/raw/scrobbles/`.
 
-3. **Execute o pipeline de ingestão e extração acústica:**
+3. **Execute o pipeline incremental da Camada 1:**
    ```bash
-   # Extrai metadados e features acústicas dos MP3s locais (salva cache em Parquet)
-   python -m src.audio_features
-
-   # Unifica MP3s, Exportify, Scrobbles e ListenBrainz com deduplicação fuzzy
-   python -m src.ingestion --unify --min-scrobbles 3
+   # Sincroniza fontes, enriquece tags e extrai áudio apenas para faixas inéditas
+   python -m src.pipeline --max-audio 200 --max-artists 100
    ```
 
 4. **Execute os testes automatizados:**
@@ -147,7 +145,7 @@ hybrid-music-recsys/
 
 O planejamento detalhado de entregas está documentado em [`BACKLOG.md`](./BACKLOG.md).
 
-- [ ] **Epic 1:** Ingestão Multi-Fonte & Extração de Áudio
+- [x] **Epic 1:** Ingestão Multi-Fonte & Extração de Áudio
 - [ ] **Epic 2:** EDA, Vetorização & Clusterização de Vibes
 - [ ] **Epic 3:** Motor de Descoberta (*Candidate Generation*)
 - [ ] **Epic 4:** Ranking Híbrido & Avaliação Offline
