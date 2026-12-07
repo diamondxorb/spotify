@@ -197,13 +197,26 @@ def scan_mp3_library(root_dir: str | Path) -> pd.DataFrame:
     return df
 
 
+_SPECIAL_CHAR_MAP = str.maketrans(
+    {
+        "ß": "ss",
+        "æ": "ae",
+        "œ": "oe",
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "þ": "th",
+    }
+)
+
+
 def normalize_track_text(text: str | None) -> str:
-    """Normaliza título ou artista para comparação e deduplicação fuzzy"""
+    """Normaliza título ou artista para comparação e deduplicação fuzzy."""
     if not text or (isinstance(text, float) and pd.isna(text)):
         return ""
-    value = unicodedata.normalize("NFKD", str(text))
+    value = str(text).lower().translate(_SPECIAL_CHAR_MAP)
+    value = unicodedata.normalize("NFKD", value)
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
-    value = value.lower()
     value = _NOISE_PARENS_RE.sub(" ", value)
     value = _NOISE_SUFFIX_RE.sub("", value)
     value = _FEAT_INLINE_RE.sub("", value)
@@ -557,8 +570,17 @@ def deduplicate_tracks(
                         continue
                 title_score = fuzz.token_sort_ratio(norm_title, k_title)
                 combined_score = fuzz.token_sort_ratio(combined, k_combined)
+                effective_threshold = (
+                    80.0
+                    if (
+                        norm_artist
+                        and norm_artist == k_artist
+                        and min(len(norm_title), len(k_title)) >= 5
+                    )
+                    else threshold
+                )
                 score = min(title_score, combined_score) if (norm_artist and k_artist) else title_score
-                if score >= threshold and score > best_score:
+                if score >= effective_threshold and score > best_score:
                     best_score = score
                     match_idx = idx
 

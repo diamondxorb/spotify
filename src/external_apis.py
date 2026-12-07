@@ -113,6 +113,79 @@ def search_deezer_preview(
     return None
 
 
+def search_deezer_track_media(
+    artist: str | None,
+    title: str | None,
+    session: requests.Session | None = None,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Busca capa de álbum em alta resolução, preview de 30s, duração e link na API pública da Deezer"""
+    empty: dict[str, Any] = {
+        "cover_url": None,
+        "preview_url": None,
+        "deezer_link": None,
+        "duration": None,
+        "album_title": None,
+    }
+    clean_artist = (artist or "").strip()
+    clean_title = (title or "").strip()
+
+    if not clean_title and not clean_artist:
+        return empty
+
+    queries: list[str] = []
+    if clean_artist and clean_title:
+        queries.append(f'artist:"{clean_artist}" track:"{clean_title}"')
+        queries.append(f"{clean_artist} {clean_title}")
+    elif clean_title:
+        queries.append(f'track:"{clean_title}"')
+        queries.append(clean_title)
+    else:
+        queries.append(clean_artist)
+
+    fallback_item: dict[str, Any] | None = None
+
+    for query in queries:
+        results = _query_deezer(query, session=session, timeout=timeout)
+        if not results:
+            continue
+        if fallback_item is None:
+            fallback_item = results[0]
+
+        chosen = next(
+            (item for item in results if str(item.get("preview") or "").strip()),
+            None,
+        )
+        if chosen is not None:
+            fallback_item = chosen
+            break
+
+    if fallback_item is None:
+        return empty
+
+    album = fallback_item.get("album") or {}
+    cover_url = (
+        album.get("cover_xl")
+        or album.get("cover_big")
+        or album.get("cover_medium")
+        or album.get("cover")
+        or None
+    )
+    preview_url = str(fallback_item.get("preview") or "").strip() or None
+    deezer_link = str(fallback_item.get("link") or "").strip() or None
+    raw_duration = fallback_item.get("duration")
+    duration = float(raw_duration) if raw_duration else None
+    album_title = str(album.get("title") or "").strip() or None
+
+    return {
+        "cover_url": cover_url,
+        "preview_url": preview_url,
+        "deezer_link": deezer_link,
+        "duration": duration,
+        "album_title": album_title,
+    }
+
+
 def download_deezer_preview(
     preview_url: str,
     cache_dir: str | Path | None = None,

@@ -278,3 +278,32 @@ def test_load_exportify_csv_portuguese_headers(tmp_path: Path) -> None:
     assert df.iloc[0]["year"] == 1992
     assert df.iloc[0]["duration"] == 333.47
     assert df.iloc[0]["source"] == "exportify"
+
+
+def test_deduplicate_tracks_merges_german_eszett_variants() -> None:
+    raw = pd.DataFrame(
+        [
+            {
+                "artist": "Lady Gaga",
+                "title": "Scheiße",
+                "album": "Born This Way",
+                "source": "scrobbles",
+                "playcount": 51,
+            },
+            {
+                "artist": "Lady Gaga",
+                "title": "ScheiBe",
+                "album": "Born This Way",
+                "year": 2011,
+                "duration": 225.47,
+                "source": "exportify",
+                "playcount": 2,
+            },
+        ]
+    )
+    dedup = deduplicate_tracks(raw)
+    assert len(dedup) == 1
+    assert dedup.iloc[0]["playcount"] == 51
+    assert dedup.iloc[0]["year"] == 2011
+    assert "scrobbles" in dedup.iloc[0]["source"]
+    assert "exportify" in dedup.iloc[0]["source"]
