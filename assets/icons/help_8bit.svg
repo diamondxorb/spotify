@@ -1,0 +1,24 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Icon">
+<path id="Path" d="M14 1H2V2H1V11H2V12H14V11H15V2H14V1Z" fill="white"/>
+<g id="Path_2">
+<path d="M2 0H14V1H2V0Z" fill="black"/>
+<path d="M1 2V1H2V2H1Z" fill="black"/>
+<path d="M1 11H0V2H1V11Z" fill="black"/>
+<path d="M2 12H1V11H2V12Z" fill="black"/>
+<path d="M4 14V15H3V16H2V12H3V14H4Z" fill="black"/>
+<path d="M5 13H4V14H5V13Z" fill="black"/>
+<path d="M14 12V13H5V12H14Z" fill="black"/>
+<path d="M15 11V12H14V11H15Z" fill="black"/>
+<path d="M15 2V1H14V2H15ZM15 2H16V11H15V2Z" fill-rule="evenodd" clip-rule="evenodd" fill="black"/>
+</g>
+<g id="Path_3">
+<path d="M10 2H6V3H5V5H7V3H9V5H8V6H7V8H9V6H10V5H11V3H10V2Z" fill="black"/>
+<path d="M9 9V11H7V9H9Z" fill="black"/>
+</g>
+<rect id="Path_4" x="3" y="13" width="1" height="1" fill="#A5A5A5"/>
+<rect id="Path_5" x="4" y="12" width="1" height="1" fill="#A5A5A5"/>
+<path id="Path_6" d="M14 1H13V2H14V10H13V11H11V12H14V11H15V2H14V1Z" fill="#A5A5A5"/>
+<path id="Path_7" d="M13 1H2V2H1V11H2V12H3V13H4V12H11V11H13V10H14V2H13V1ZM10 11V10H12V9H13V3H12V2H3V3H2V10H3V11H10Z" fill-rule="evenodd" clip-rule="evenodd" fill="#DADAFF"/>
+</g>
+</svg>
