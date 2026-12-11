@@ -22,7 +22,11 @@ from src.audio_features import (
     AUDIO_FEATURE_COLUMNS,
     extract_track_audio_features,
 )
-from src.external_apis import search_deezer_track_media
+from src.external_apis import (
+    DEFAULT_ARTIST_COUNTRY_CACHE,
+    enrich_dataframe_with_countries,
+    search_deezer_track_media,
+)
 from src.ingestion import (
     DEFAULT_EXPORTIFY_DIR,
     load_exportify_csv,
@@ -72,6 +76,72 @@ MAC_CHART_PALETTE = [
     "#3f3f3f",  # Grey 10
     "#b3b3da",  # Accent 2
 ]
+
+# Mapeamento ISO-2 (MusicBrainz) -> (ISO-3 Plotly, Nome legível)
+ISO2_TO_ISO3: dict[str, tuple[str, str]] = {
+    "AR": ("ARG", "Argentina"),
+    "AT": ("AUT", "Austria"),
+    "AU": ("AUS", "Australia"),
+    "BE": ("BEL", "Belgium"),
+    "BR": ("BRA", "Brazil"),
+    "CA": ("CAN", "Canada"),
+    "CH": ("CHE", "Switzerland"),
+    "CL": ("CHL", "Chile"),
+    "CN": ("CHN", "China"),
+    "CO": ("COL", "Colombia"),
+    "CU": ("CUB", "Cuba"),
+    "CZ": ("CZE", "Czechia"),
+    "DE": ("DEU", "Germany"),
+    "DK": ("DNK", "Denmark"),
+    "DO": ("DOM", "Dominican Republic"),
+    "EC": ("ECU", "Ecuador"),
+    "EG": ("EGY", "Egypt"),
+    "ES": ("ESP", "Spain"),
+    "FI": ("FIN", "Finland"),
+    "FR": ("FRA", "France"),
+    "GB": ("GBR", "United Kingdom"),
+    "GR": ("GRC", "Greece"),
+    "HK": ("HKG", "Hong Kong"),
+    "HR": ("HRV", "Croatia"),
+    "HU": ("HUN", "Hungary"),
+    "ID": ("IDN", "Indonesia"),
+    "IE": ("IRL", "Ireland"),
+    "IL": ("ISR", "Israel"),
+    "IN": ("IND", "India"),
+    "IS": ("ISL", "Iceland"),
+    "IT": ("ITA", "Italy"),
+    "JM": ("JAM", "Jamaica"),
+    "JP": ("JPN", "Japan"),
+    "KR": ("KOR", "South Korea"),
+    "LB": ("LBN", "Lebanon"),
+    "LT": ("LTU", "Lithuania"),
+    "LV": ("LVA", "Latvia"),
+    "MA": ("MAR", "Morocco"),
+    "MX": ("MEX", "Mexico"),
+    "MY": ("MYS", "Malaysia"),
+    "NG": ("NGA", "Nigeria"),
+    "NL": ("NLD", "Netherlands"),
+    "NO": ("NOR", "Norway"),
+    "NZ": ("NZL", "New Zealand"),
+    "PE": ("PER", "Peru"),
+    "PH": ("PHL", "Philippines"),
+    "PL": ("POL", "Poland"),
+    "PR": ("PRI", "Puerto Rico"),
+    "PT": ("PRT", "Portugal"),
+    "RO": ("ROU", "Romania"),
+    "RS": ("SRB", "Serbia"),
+    "RU": ("RUS", "Russia"),
+    "SE": ("SWE", "Sweden"),
+    "SG": ("SGP", "Singapore"),
+    "TH": ("THA", "Thailand"),
+    "TR": ("TUR", "Turkey"),
+    "TW": ("TWN", "Taiwan"),
+    "UA": ("UKR", "Ukraine"),
+    "US": ("USA", "United States"),
+    "UY": ("URY", "Uruguay"),
+    "VE": ("VEN", "Venezuela"),
+    "ZA": ("ZAF", "South Africa"),
+}
 
 st.markdown(
     """
@@ -1040,7 +1110,7 @@ def render_track_spotlight(
                 st.markdown("**Perfil Acústico (vs. sua biblioteca)**")
                 st.plotly_chart(
                     build_acoustic_radar(row, audio_df),
-                    use_container_width=True,
+                    width="stretch",
                     config={"displayModeBar": False},
                 )
                 a1, a2, a3 = st.columns(3)
@@ -1066,7 +1136,7 @@ def render_track_spotlight(
                     "Analisar áudio (30s Deezer) agora",
                     key=f"analyze_{key_prefix}_{tid}",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 ):
                     with st.spinner("Baixando preview de 30s da Deezer e extraindo features com librosa..."):
                         ok = analyze_single_track_and_persist(row)
@@ -1209,7 +1279,7 @@ def render_library_tab(df: pd.DataFrame, audio_df: pd.DataFrame, cover_lookup: d
     ]
     st.dataframe(
         filtered[display_cols],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         height=360,
     )
@@ -1290,7 +1360,7 @@ def render_comparator_tab(audio_df: pd.DataFrame, cover_lookup: dict[str, str]) 
         with col_mid:
             st.plotly_chart(
                 build_comparison_radar(row_a, row_b, comp_df),
-                use_container_width=True,
+                width="stretch",
                 config={"displayModeBar": False},
             )
             if common_tags:
@@ -1382,7 +1452,7 @@ def render_exportify_tab(df: pd.DataFrame, audio_df: pd.DataFrame, playlists: di
         for c in ["artist", "title", "album", "year", "playcount", "bpm", "tags", "popularity"]
         if c in merged.columns
     ]
-    st.dataframe(merged[show_cols], use_container_width=True, hide_index=True, height=360)
+    st.dataframe(merged[show_cols], width="stretch", hide_index=True, height=360)
 
 
 def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
@@ -1427,7 +1497,7 @@ def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
             labels={"bpm": "Andamento (BPM)", "rms_mean": "Energia (RMS)", "vibe_tag": "Gênero Principal"},
         )
         fig_map.update_traces(marker=dict(line=dict(width=1, color=MAC_TOKENS["black"])))
-        st.plotly_chart(_apply_mac_plotly_style(fig_map, height=440), use_container_width=True)
+        st.plotly_chart(_apply_mac_plotly_style(fig_map, height=440), width="stretch")
 
     left, right = st.columns(2)
     with left:
@@ -1449,7 +1519,7 @@ def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
         )
         fig_art.update_traces(marker_line_color=MAC_TOKENS["black"], marker_line_width=1)
         fig_art.update_layout(yaxis_title="")
-        st.plotly_chart(_apply_mac_plotly_style(fig_art, height=400), use_container_width=True)
+        st.plotly_chart(_apply_mac_plotly_style(fig_art, height=400), width="stretch")
 
     with right:
         tag_counts: Counter[str] = Counter()
@@ -1471,7 +1541,7 @@ def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
             )
             fig_tags.update_traces(marker_line_color=MAC_TOKENS["black"], marker_line_width=1)
             fig_tags.update_layout(yaxis_title="")
-            st.plotly_chart(_apply_mac_plotly_style(fig_tags, height=400), use_container_width=True)
+            st.plotly_chart(_apply_mac_plotly_style(fig_tags, height=400), width="stretch")
 
     b_left, b_right = st.columns(2)
     with b_left:
@@ -1490,7 +1560,7 @@ def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
             )
             fig_dec.update_traces(marker_line_color=MAC_TOKENS["black"], marker_line_width=1)
             fig_dec.update_layout(xaxis_title="")
-            st.plotly_chart(_apply_mac_plotly_style(fig_dec, height=340), use_container_width=True)
+            st.plotly_chart(_apply_mac_plotly_style(fig_dec, height=340), width="stretch")
 
     with b_right:
         src_counts = df["source"].value_counts().head(10).reset_index()
@@ -1505,7 +1575,235 @@ def render_overview_tab(df: pd.DataFrame, audio_df: pd.DataFrame) -> None:
         )
         fig_src.update_traces(marker_line_color=MAC_TOKENS["black"], marker_line_width=1)
         fig_src.update_layout(yaxis_title="")
-        st.plotly_chart(_apply_mac_plotly_style(fig_src, height=340), use_container_width=True)
+        st.plotly_chart(_apply_mac_plotly_style(fig_src, height=340), width="stretch")
+
+
+def build_mac_world_map(
+    country_agg: pd.DataFrame,
+    metric_col: str,
+    metric_label: str,
+) -> go.Figure:
+    """Mapa mundi estático retrô inspirado no Map Control Panel do Macintosh System 7 (oceano #88ffdf, continentes #000)."""
+    fig = go.Figure(
+        data=go.Choropleth(
+            locations=country_agg["iso3"],
+            z=country_agg[metric_col],
+            text=country_agg["hover_text"],
+            hoverinfo="text",
+            colorscale=[
+                [0.0, "#dadaff"],
+                [0.35, "#8787b3"],
+                [0.7, "#ff00b3"],
+                [1.0, "#ffff00"],
+            ],
+            marker_line_color="#000000",
+            marker_line_width=0.9,
+            colorbar=dict(
+                title=dict(text=metric_label, font=dict(family="Pixelify Sans, monospace", color="#000000")),
+                tickfont=dict(family="IBM Plex Mono, monospace", color="#000000", size=11),
+                outlinecolor="#000000",
+                outlinewidth=1,
+                thickness=14,
+                len=0.82,
+            ),
+        )
+    )
+    fig.update_geos(
+        projection_type="equirectangular",
+        lataxis=dict(range=[-58, 82]),
+        showframe=True,
+        framecolor="#000000",
+        framewidth=2,
+        showcoastlines=True,
+        coastlinecolor="#000000",
+        coastlinewidth=0.8,
+        showland=True,
+        landcolor="#000000",
+        showocean=True,
+        oceancolor="#88ffdf",
+        showcountries=True,
+        countrycolor="#222222",
+        countrywidth=0.5,
+        showlakes=True,
+        lakecolor="#88ffdf",
+        bgcolor="#88ffdf",
+    )
+    fig.update_layout(
+        dragmode=False,
+        margin=dict(l=4, r=4, t=8, b=4),
+        height=460,
+        paper_bgcolor="#ffffff",
+        font=dict(family="IBM Plex Mono, monospace", color="#000000"),
+    )
+    return fig
+
+
+def render_map_tab(df: pd.DataFrame) -> None:
+    """Aba Map inspirada no Map Control Panel do Macintosh System 7 (v7.0)."""
+    if df.empty:
+        st.warning("Nenhum dataset carregado.")
+        return
+
+    has_country_col = "artist_country_code" in df.columns
+    mapped_df = (
+        df[df["artist_country_code"].notna() & (df["artist_country_code"].astype(str).str.len() == 2)].copy()
+        if has_country_col
+        else pd.DataFrame()
+    )
+
+    with st.container(border=True):
+        _render_subwindow_bar("Map — v7.0")
+
+        if mapped_df.empty:
+            st.markdown(
+                """
+                <div class="mac-sticky">
+                    <div class="mac-sticky-bar"></div>
+                    <div class="mac-sticky-content">
+                        <b>Mapa ainda sem países coletados!</b><br/>
+                        Clique no botão abaixo para buscar o país dos seus <b>Top 50 artistas mais ouvidos</b> no MusicBrainz (~1 min)
+                        ou rode no terminal:<br/>
+                        <code>python -m src.external_apis --enrich-countries --max-artists 150</code>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+            if st.button("Buscar países dos Top 50 artistas agora (~1 min)", type="primary"):
+                with st.spinner("Consultando MusicBrainz (1 req/s) e salvando cache..."):
+                    enrich_dataframe_with_countries(
+                        df,
+                        artist_cache_path=DEFAULT_ARTIST_COUNTRY_CACHE,
+                        output_path=DEFAULT_MASTER_PATH,
+                        max_artists=50,
+                    )
+                    load_library_data.clear()
+                st.success("Países salvos em `library_master.parquet`!")
+                st.rerun()
+            return
+
+        # Agrega por país
+        mapped_df["iso2"] = mapped_df["artist_country_code"].astype(str).str.upper()
+        mapped_df["iso3"] = mapped_df["iso2"].map(lambda c: ISO2_TO_ISO3.get(c, (None, None))[0])
+        mapped_df["country_label"] = mapped_df.apply(
+            lambda r: ISO2_TO_ISO3.get(r["iso2"], (None, r.get("artist_country") or r["iso2"]))[1],
+            axis=1,
+        )
+        valid_geo = mapped_df[mapped_df["iso3"].notna()].copy()
+
+        country_rows: list[dict[str, Any]] = []
+        for (iso2, iso3, c_name), grp in valid_geo.groupby(["iso2", "iso3", "country_label"]):
+            artist_plays = (
+                grp.dropna(subset=["artist"])
+                .groupby("artist")["playcount"]
+                .sum()
+                .sort_values(ascending=False)
+            )
+            top3 = ", ".join(artist_plays.head(3).index.tolist())
+            total_plays = int(grp["playcount"].sum())
+            n_artists = int(artist_plays.shape[0])
+            n_tracks = int(len(grp))
+            hover = (
+                f"<b>{c_name} ({iso2})</b><br>"
+                f"Plays: {total_plays:,}<br>"
+                f"Artistas: {n_artists} | Faixas: {n_tracks}<br>"
+                f"Top 3: {top3}"
+            ).replace(",", ".")
+            country_rows.append(
+                {
+                    "iso2": iso2,
+                    "iso3": iso3,
+                    "country": c_name,
+                    "plays": total_plays,
+                    "artists": n_artists,
+                    "tracks": n_tracks,
+                    "top3": top3,
+                    "hover_text": hover,
+                }
+            )
+
+        country_agg = pd.DataFrame(country_rows).sort_values(by="plays", ascending=False).reset_index(drop=True)
+
+        # Métricas topo estilo Control Panel
+        total_artists_lib = int(df["artist"].dropna().nunique())
+        mapped_artists_count = int(valid_geo["artist"].dropna().nunique())
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("País #1", f"{country_agg.iloc[0]['country']} ({country_agg.iloc[0]['iso2']})")
+        m2.metric("Países no Mapa", f"{len(country_agg)}")
+        m3.metric("Artistas Mapeados", f"{mapped_artists_count} / {total_artists_lib}")
+        m4.metric("Plays Mapeados", f"{int(valid_geo['playcount'].sum()):,}".replace(",", "."))
+
+        ctrl_left, ctrl_right = st.columns([1.4, 1.0])
+        with ctrl_left:
+            metric_choice = st.radio(
+                "Colorir mapa por",
+                ["Total de Plays", "Artistas Únicos"],
+                horizontal=True,
+                key="map_metric",
+            )
+        with ctrl_right:
+            st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
+            if st.button("Expandir +50 artistas no MusicBrainz", key="map_expand_50", width="stretch"):
+                with st.spinner("Buscando próximos 50 artistas mais ouvidos no MusicBrainz..."):
+                    enrich_dataframe_with_countries(
+                        df,
+                        artist_cache_path=DEFAULT_ARTIST_COUNTRY_CACHE,
+                        output_path=DEFAULT_MASTER_PATH,
+                        max_artists=50,
+                    )
+                    load_library_data.clear()
+                st.success("Novos países adicionados ao mapa!")
+                st.rerun()
+
+        metric_col = "plays" if metric_choice == "Total de Plays" else "artists"
+        fig_map = build_mac_world_map(
+            country_agg,
+            metric_col=metric_col,
+            metric_label=metric_choice,
+        )
+        st.plotly_chart(
+            fig_map,
+            width="stretch",
+            config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False},
+        )
+
+        # Painel inferior estilo Map Control Panel ("Find Country")
+        st.markdown("#### Find Country — Explorar Artistas por País")
+        col_find, col_list = st.columns([1.0, 1.8], gap="large")
+
+        with col_find:
+            country_options = country_agg["country"].tolist()
+            selected_country = st.selectbox("Location (País)", country_options, key="map_find_country")
+            sel_summary = country_agg[country_agg["country"] == selected_country].iloc[0]
+            st.markdown(
+                f"""
+                <div class="mac-sticky">
+                    <div class="mac-sticky-bar"></div>
+                    <div class="mac-sticky-content">
+                        <b>{escape(str(sel_summary['country']))} ({sel_summary['iso2']})</b><br/>
+                        Plays: <b>{int(sel_summary['plays']):,}</b><br/>
+                        Artistas: <b>{int(sel_summary['artists'])}</b> | Faixas: <b>{int(sel_summary['tracks'])}</b><br/>
+                        Destaques: {escape(str(sel_summary['top3']))}
+                    </div>
+                </div>
+                """.replace(",", "."),
+                unsafe_allow_html=True,
+            )
+
+        with col_list:
+            sub = valid_geo[valid_geo["country_label"] == selected_country]
+            artist_table = (
+                sub.groupby("artist", as_index=False)
+                .agg(
+                    playcount=("playcount", "sum"),
+                    faixas=("title", "count"),
+                    origem=("artist_origin", lambda s: next((str(x) for x in s if pd.notna(x) and str(x).strip()), "—")),
+                    tags=("tags", lambda s: next((str(x) for x in s if pd.notna(x) and str(x).strip()), "—")),
+                )
+                .sort_values(by="playcount", ascending=False)
+            )
+            st.dataframe(artist_table, width="stretch", hide_index=True, height=260)
 
 
 def main() -> None:
@@ -1528,12 +1826,13 @@ def main() -> None:
                 if pd.notna(tid) and pd.notna(url) and str(url).startswith("http"):
                     cover_lookup[str(tid)] = str(url)
 
-    tab_lib, tab_cmp, tab_exp, tab_stats = st.tabs(
+    tab_lib, tab_cmp, tab_exp, tab_map, tab_stats = st.tabs(
         [
             "Minha Biblioteca",
             "Comparar Músicas",
-            f"Exportify ({len(playlists)})",
-            "Visão Geral & Mapa",
+            "Exportify",
+            "Mapa Países",
+            "Visão Geral",
         ]
     )
 
@@ -1545,6 +1844,9 @@ def main() -> None:
 
     with tab_exp:
         render_exportify_tab(df, audio_df, playlists)
+
+    with tab_map:
+        render_map_tab(df)
 
     with tab_stats:
         render_overview_tab(df, audio_df)

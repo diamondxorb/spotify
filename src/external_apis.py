@@ -29,7 +29,23 @@ DEFAULT_MB_USER_AGENT = (
     "HybridMusicRecSys/0.1 (https://github.com/hybrid-music-recsys)"
 )
 DEFAULT_ARTIST_TAGS_CACHE = Path("data/raw/musicbrainz_artist_tags_cache.json")
+DEFAULT_ARTIST_COUNTRY_CACHE = Path("data/raw/musicbrainz_artist_country_cache.json")
 DEFAULT_UNIFIED_INPUT = Path("data/processed/unified_library.parquet")
+DEFAULT_MASTER_INPUT = Path("data/processed/library_master.parquet")
+
+# Overrides manuais para artistas com homônimos no MusicBrainz
+ARTIST_COUNTRY_OVERRIDES: dict[str, dict[str, str | None]] = {
+    "marina": {
+        "country_code": "GB",
+        "country_name": "United Kingdom",
+        "origin_area": "Wales",
+    },
+    "marina and the diamonds": {
+        "country_code": "GB",
+        "country_name": "United Kingdom",
+        "origin_area": "Wales",
+    },
+}
 
 _NOISY_TAGS = {
     "seen live",
@@ -849,13 +865,262 @@ def enrich_dataframe_with_tags(
     return work
 
 
+def fetch_musicbrainz_artist_country(
+    artist: str | None,
+    *,
+    session: requests.Session | None = None,
+    user_agent: str | None = None,
+    rate_limit_seconds: float = 1.15,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict[str, str | None]:
+    """Busca o país (ISO-2) e área de origem de um artista via MusicBrainz"""
+    empty: dict[str, str | None] = {
+        "country_code": None,
+        "country_name": None,
+        "origin_area": None,
+    }
+    primary = _extract_primary_artist(artist)
+    if not primary:
+        return empty
+
+    override = ARTIST_COUNTRY_OVERRIDES.get(primary.lower())
+    if override is not None:
+        return dict(override)
+
+    payload = _mb_get_json(
+        f"{MUSICBRAINZ_BASE_URL}/artist",
+        {"query": f'artist:"{primary}"', "limit": 5},
+        session=session,
+        user_agent=user_agent,
+        rate_limit_seconds=rate_limit_seconds,
+        sleep_fn=sleep_fn,
+    )
+    if not payload:
+        return empty
+
+    artists = payload.get("artists") or []
+    if not artists:
+        return empty
+
+    # Prioriza match com score alto (>= 85) que possua código de país
+    chosen = None
+    for cand in artists:
+        try:
+            score = int(cand.get("score", 0))
+        except (TypeError, ValueError):
+            score = 0
+        if score < 85:
+            continue
+        code = str(cand.get("country") or "").strip().upper()
+        if len(code) == 2:
+            chosen = cand
+            break
+
+    if chosen is None:
+        first = artists[0]
+        try:
+            first_score = int(first.get("score", 0))
+        except (TypeError, ValueError):
+            first_score = 0
+        if first_score >= 85:
+            chosen = first
+
+    if chosen is None:
+        return empty
+
+    country_code = str(chosen.get("country") or "").strip().upper()
+    area = chosen.get("area") or {}
+    if len(country_code) != 2:
+        iso_codes = area.get("iso-3166-1-codes") or []
+        if iso_codes and len(str(iso_codes[0]).strip()) == 2:
+            country_code = str(iso_codes[0]).strip().upper()
+
+    if len(country_code) != 2:
+        return empty
+
+    country_name = str(area.get("name") or "").strip() or None
+    begin_area = chosen.get("begin-area") or {}
+    origin_area = str(begin_area.get("name") or "").strip() or None
+
+    return {
+        "country_code": country_code,
+        "country_name": country_name,
+        "origin_area": origin_area,
+    }
+
+
+def fetch_theaudiodb_artist_country(
+    artist: str | None,
+    *,
+    session: requests.Session | None = None,
+    timeout: float = 10.0,
+) -> dict[str, str | None]:
+    """Fallback gratuito via TheAudioDB para país de origem de um artista"""
+    empty: dict[str, str | None] = {
+        "country_code": None,
+        "country_name": None,
+        "origin_area": None,
+    }
+    primary = _extract_primary_artist(artist)
+    if not primary:
+        return empty
+
+    override = ARTIST_COUNTRY_OVERRIDES.get(primary.lower())
+    if override is not None:
+        return dict(override)
+
+    client = session or requests
+    try:
+        response = client.get(
+            THEAUDIODB_SEARCH_URL,
+            params={"s": primary},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError):
+        return empty
+
+    artists = payload.get("artists") if isinstance(payload, dict) else None
+    if not artists:
+        return empty
+
+    first = artists[0]
+    code = str(first.get("strCountryCode") or "").strip().upper()
+    raw_country = str(first.get("strCountry") or "").strip() or None
+    if len(code) != 2:
+        return empty
+
+    return {
+        "country_code": code,
+        "country_name": raw_country,
+        "origin_area": raw_country,
+    }
+
+
+def enrich_dataframe_with_countries(
+    tracks_df: pd.DataFrame,
+    *,
+    use_theaudiodb_fallback: bool = True,
+    artist_cache_path: str | Path | None = DEFAULT_ARTIST_COUNTRY_CACHE,
+    output_path: str | Path | None = None,
+    checkpoint_every: int = 20,
+    rate_limit_seconds: float = 1.15,
+    max_artists: int | None = None,
+    retry_empty: bool = False,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> pd.DataFrame:
+    """Enriquece um DataFrame com `artist_country_code` (ISO-2), `artist_country` e `artist_origin`
+
+    Ordena os artistas por maior soma de `playcount` e mantém cache incremental em JSON
+    """
+    cache_file = Path(artist_cache_path) if artist_cache_path else None
+    country_cache: dict[str, dict[str, str | None]] = {}
+
+    if cache_file and cache_file.exists():
+        try:
+            loaded = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    if isinstance(v, dict):
+                        if retry_empty and not v.get("country_code"):
+                            continue
+                        country_cache[str(k)] = v
+            logger.info("Cache de países carregado de %s (%d artistas).", cache_file, len(country_cache))
+        except (OSError, ValueError) as exc:
+            logger.warning("Não foi possível ler cache de países %s: %s", cache_file, exc)
+
+    work = tracks_df.copy()
+    work["_primary_artist"] = work["artist"].map(_extract_primary_artist)
+    if "playcount" in work.columns:
+        artist_order = (
+            work[work["_primary_artist"] != ""]
+            .groupby("_primary_artist", sort=False)["playcount"]
+            .sum()
+            .sort_values(ascending=False)
+            .index.tolist()
+        )
+    else:
+        artist_order = [a for a in work["_primary_artist"].unique().tolist() if a]
+
+    missing_artists = [a for a in artist_order if a.lower() not in country_cache]
+    if max_artists is not None and max_artists > 0:
+        missing_artists = missing_artists[:max_artists]
+
+    logger.info(
+        "Enriquecimento de países: %d faixas, %d artistas únicos (%d novos para consultar).",
+        len(work),
+        len(artist_order),
+        len(missing_artists),
+    )
+
+    with requests.Session() as session:
+        for idx, artist_name in enumerate(missing_artists, start=1):
+            key = artist_name.lower()
+            info = fetch_musicbrainz_artist_country(
+                artist_name,
+                session=session,
+                rate_limit_seconds=rate_limit_seconds,
+                sleep_fn=sleep_fn,
+            )
+            if not info.get("country_code") and use_theaudiodb_fallback:
+                info = fetch_theaudiodb_artist_country(artist_name, session=session)
+            country_cache[key] = info
+
+            if idx % 10 == 0 or idx == len(missing_artists):
+                logger.info(
+                    "Progresso países (artistas): %d/%d consultados.",
+                    idx,
+                    len(missing_artists),
+                )
+            if cache_file and checkpoint_every > 0 and idx % checkpoint_every == 0:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(
+                    json.dumps(country_cache, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+
+        if cache_file:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps(country_cache, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+    codes: list[str | None] = []
+    names: list[str | None] = []
+    origins: list[str | None] = []
+
+    for primary in work["_primary_artist"].tolist():
+        key = primary.lower() if primary else ""
+        entry = ARTIST_COUNTRY_OVERRIDES.get(key) or (country_cache.get(key) if key else None)
+        codes.append(entry.get("country_code") if entry else None)
+        names.append(entry.get("country_name") if entry else None)
+        origins.append(entry.get("origin_area") if entry else None)
+
+    work = work.drop(columns=["_primary_artist"])
+    work["artist_country_code"] = codes
+    work["artist_country"] = names
+    work["artist_origin"] = origins
+
+    if output_path:
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".parquet.tmp")
+        work.to_parquet(tmp, index=False)
+        os.replace(tmp, out)
+        logger.info("Dataset com países salvo em %s (%d faixas).", out, len(work))
+
+    return work
+
+
 def main() -> None:
-    """CLI: `python -m src.external_apis --enrich-tags [--input ...] [--output ...]`"""
+    """CLI: `python -m src.external_apis [--enrich-tags | --enrich-countries] [--max-artists 150]`."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     load_dotenv()
 
     parser = argparse.ArgumentParser(
-        description="Enriquecimento semântico de tags via MusicBrainz + fallback TheAudioDB/gênero local."
+        description="Enriquecimento semântico (tags e país de origem) via MusicBrainz + TheAudioDB."
     )
     parser.add_argument(
         "--enrich-tags",
@@ -863,16 +1128,21 @@ def main() -> None:
         help="Enriquece o dataset Parquet com Top-5 tags semânticas por faixa.",
     )
     parser.add_argument(
+        "--enrich-countries",
+        action="store_true",
+        help="Enriquece o dataset Parquet com país (ISO-2) e área de origem de cada artista.",
+    )
+    parser.add_argument(
         "--input",
         type=str,
-        default=str(DEFAULT_UNIFIED_INPUT),
-        help=f"Dataset Parquet de entrada (padrão: {DEFAULT_UNIFIED_INPUT}).",
+        default=None,
+        help="Dataset Parquet de entrada (padrão: library_master.parquet para países, unified_library.parquet para tags).",
     )
     parser.add_argument(
         "--output",
         type=str,
-        default=str(DEFAULT_UNIFIED_INPUT),
-        help=f"Dataset Parquet de saída (padrão: {DEFAULT_UNIFIED_INPUT}).",
+        default=None,
+        help="Dataset Parquet de saída (padrão: mesmo caminho de --input).",
     )
     parser.add_argument(
         "--recording-tags",
@@ -888,30 +1158,53 @@ def main() -> None:
     parser.add_argument(
         "--retry-empty",
         action="store_true",
-        help="Reconsulta artistas que ficaram sem tags em execuções anteriores.",
+        help="Reconsulta artistas que ficaram sem retorno em execuções anteriores.",
     )
     args = parser.parse_args()
 
-    if not args.enrich_tags:
+    if not args.enrich_tags and not args.enrich_countries:
         parser.print_help()
         return
 
-    input_path = Path(args.input)
+    default_in = DEFAULT_MASTER_INPUT if args.enrich_countries else DEFAULT_UNIFIED_INPUT
+    input_path = Path(args.input) if args.input else default_in
+    output_path = Path(args.output) if args.output else input_path
+
     if not input_path.exists():
         parser.error(f"Arquivo de entrada não encontrado: {input_path}")
 
     df = pd.read_parquet(input_path)
-    enriched = enrich_dataframe_with_tags(
-        df,
-        include_recording=args.recording_tags,
-        max_artists=args.max_artists,
-        retry_empty=args.retry_empty,
-        output_path=args.output,
-    )
-    with_tags = int((enriched["tags"].astype(str).str.len() > 0).sum())
-    print(f"\nEnriquecimento concluído! {with_tags}/{len(enriched)} faixas com tags salvas em {args.output}")
-    print("\nAmostra:")
-    print(enriched[["artist", "title", "tags", "tag_source"]].head(15).to_string(index=False))
+
+    if args.enrich_tags:
+        df = enrich_dataframe_with_tags(
+            df,
+            include_recording=args.recording_tags,
+            max_artists=args.max_artists,
+            retry_empty=args.retry_empty,
+            output_path=output_path,
+        )
+        with_tags = int((df["tags"].astype(str).str.len() > 0).sum())
+        print(f"\nTags concluídas! {with_tags}/{len(df)} faixas com tags salvas em {output_path}")
+
+    if args.enrich_countries:
+        df = enrich_dataframe_with_countries(
+            df,
+            max_artists=args.max_artists,
+            retry_empty=args.retry_empty,
+            output_path=output_path,
+        )
+        with_country = int(df["artist_country_code"].notna().sum())
+        print(f"\nPaíses concluídos! {with_country}/{len(df)} faixas com país salvo em {output_path}")
+        if with_country > 0:
+            print("\nTop 10 países por playcount:")
+            top_c = (
+                df.dropna(subset=["artist_country_code"])
+                .groupby("artist_country_code")["playcount"]
+                .sum()
+                .sort_values(ascending=False)
+                .head(10)
+            )
+            print(top_c.to_string())
 
 
 if __name__ == "__main__":

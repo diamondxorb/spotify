@@ -7,9 +7,12 @@ import pandas as pd
 
 from src.external_apis import (
     clean_and_rank_tags,
+    enrich_dataframe_with_countries,
     enrich_dataframe_with_tags,
+    fetch_musicbrainz_artist_country,
     fetch_musicbrainz_artist_tags,
     fetch_musicbrainz_recording_tags,
+    fetch_theaudiodb_artist_country,
     fetch_theaudiodb_artist_tags,
     get_track_semantic_tags,
 )
@@ -183,6 +186,105 @@ def test_enrich_dataframe_with_tags_caches_unique_artists_and_saves_parquet(
     # Segunda execução deve reutilizar 100% do cache (zero novas chamadas)
     calls.clear()
     enrich_dataframe_with_tags(
+        df,
+        artist_cache_path=cache_json,
+        output_path=out_parquet,
+        rate_limit_seconds=0,
+        sleep_fn=_noop_sleep,
+    )
+    assert calls == []
+
+
+def test_fetch_musicbrainz_artist_country_picks_high_score_match() -> None:
+    mock_session = MagicMock()
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {
+        "artists": [
+            {
+                "name": "Charli xcx",
+                "score": 100,
+                "country": "GB",
+                "area": {"name": "United Kingdom"},
+                "begin-area": {"name": "Cambridge"},
+            }
+        ]
+    }
+    mock_session.get.return_value = resp
+
+    info = fetch_musicbrainz_artist_country(
+        "Charli xcx",
+        session=mock_session,
+        rate_limit_seconds=0,
+        sleep_fn=_noop_sleep,
+    )
+    assert info == {
+        "country_code": "GB",
+        "country_name": "United Kingdom",
+        "origin_area": "Cambridge",
+    }
+
+
+def test_fetch_theaudiodb_artist_country_mocked() -> None:
+    mock_session = MagicMock()
+    resp = MagicMock()
+    resp.json.return_value = {
+        "artists": [{"strArtist": "Rita Lee", "strCountryCode": "BR", "strCountry": "Brazil"}]
+    }
+    mock_session.get.return_value = resp
+
+    info = fetch_theaudiodb_artist_country("Rita Lee", session=mock_session)
+    assert info["country_code"] == "BR"
+    assert info["country_name"] == "Brazil"
+
+
+def test_enrich_dataframe_with_countries_caches_and_saves_parquet(
+    tmp_path: Path, monkeypatch
+) -> None:
+    calls: list[str] = []
+
+    def fake_mb_country(artist: str | None, **_kwargs) -> dict[str, str | None]:
+        calls.append(str(artist))
+        if artist == "Charli xcx":
+            return {"country_code": "GB", "country_name": "United Kingdom", "origin_area": "Cambridge"}
+        return {"country_code": None, "country_name": None, "origin_area": None}
+
+    def fake_adb_country(artist: str | None, **_kwargs) -> dict[str, str | None]:
+        if artist == "Rita Lee":
+            return {"country_code": "BR", "country_name": "Brazil", "origin_area": "São Paulo"}
+        return {"country_code": None, "country_name": None, "origin_area": None}
+
+    monkeypatch.setattr("src.external_apis.fetch_musicbrainz_artist_country", fake_mb_country)
+    monkeypatch.setattr("src.external_apis.fetch_theaudiodb_artist_country", fake_adb_country)
+
+    df = pd.DataFrame(
+        [
+            {"artist": "Charli xcx", "title": "360", "playcount": 70},
+            {"artist": "Charli xcx", "title": "365", "playcount": 50},
+            {"artist": "Rita Lee", "title": "Mania de Você", "playcount": 40},
+        ]
+    )
+
+    cache_json = tmp_path / "country_cache.json"
+    out_parquet = tmp_path / "master_countries.parquet"
+
+    enriched = enrich_dataframe_with_countries(
+        df,
+        artist_cache_path=cache_json,
+        output_path=out_parquet,
+        rate_limit_seconds=0,
+        sleep_fn=_noop_sleep,
+    )
+
+    assert calls.count("Charli xcx") == 1
+    assert cache_json.exists()
+    assert out_parquet.exists()
+    assert list(enriched["artist_country_code"]) == ["GB", "GB", "BR"]
+    assert list(enriched["artist_origin"]) == ["Cambridge", "Cambridge", "São Paulo"]
+
+    # Segunda execução usa 100% do cache (0 novas chamadas)
+    calls.clear()
+    enrich_dataframe_with_countries(
         df,
         artist_cache_path=cache_json,
         output_path=out_parquet,
