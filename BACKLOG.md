@@ -30,7 +30,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
 
 > **Objetivo:** Entender a estrutura da biblioteca unificada e modelar os diferentes perfis ("vibes") do usuário.
 
-* [ ] **Issue 2.1 — Análise Exploratória (EDA)** `[Prioridade: Média]`
+* [x] **Issue 2.1 — Análise Exploratória (EDA)** `[Prioridade: Média]`
   * **Descrição:** Criar notebook `01_eda_library.ipynb` explorando distribuição de BPM, energia, artistas mais recorrentes, décadas, nuvem de tags e a sobreposição entre as fontes (MP3 vs. Exportify vs. ListenBrainz).
   * **Critério de Aceite:** Gráficos salvos e documentados com insights reais sobre o gosto musical da biblioteca.
 

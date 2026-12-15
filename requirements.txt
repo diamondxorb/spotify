@@ -15,6 +15,13 @@ numpy>=1.26.0
 scikit-learn>=1.4.0
 hdbscan>=0.8.33
 
+# Camada 2 — EDA & Notebooks
+matplotlib>=3.8.0
+seaborn>=0.13.0
+wordcloud>=1.9.3
+ipykernel>=6.29.0
+nbconvert>=7.16.0
+
 # Camada 5 — App & Visualização
 streamlit>=1.32.0
 plotly>=5.20.0
