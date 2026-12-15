@@ -1,56 +1,42 @@
-# 🎧 Hybrid Music RecSys — Recomendação Musical Multi-Fonte (MP3, Exportify & Scrobbles)
+# 🎧 Hybrid Music RecSys — Recomendação Musical Multi-Fonte
 
 ## 📌 Visão Geral & Motivação
 
 Plataformas de streaming utilizam algoritmos proprietários que frequentemente priorizam retenção comercial em vez da curadoria pessoal do ouvinte. Este projeto propõe um **Sistema de Recomendação Musical Híbrido** construído do zero a partir do histórico e da curadoria pessoal do usuário — unificando **arquivos MP3 locais**, **playlists exportadas via Exportify (CSV)** e **histórico de reproduções (scrobbles / ListenBrainz)**.
 
-O objetivo é descobrir novas músicas alinhadas ao gosto do usuário combinando **análise acústica direta do áudio (MIR — Music Information Retrieval)**, **enriquecimento semântico de tags** e **Filtragem Colaborativa baseada em vizinhança**, mantendo transparência e explicabilidade em cada recomendação e utilizando apenas **APIs 100% gratuitas**.
+O objetivo é descobrir novas músicas alinhadas ao gosto do usuário combinando **análise acústica direta do áudio (MIR — Music Information Retrieval)**, **enriquecimento semântico de tags** e **Filtragem Colaborativa baseada em vizinhança**, mantendo transparência, explicabilidade e utilizando apenas **APIs 100% gratuitas**.
 
 
 ## 🏗️ Arquitetura do Sistema
 
 ```mermaid
-flowchart TD
-    subgraph L1["Camada 1 — Ingestão Multi-Fonte & Perfilamento"]
-        A1["Pasta Local de MP3s"] --> B1["Scanner de Metadados (Mutagen)"]
-        A2["Playlists Exportify (CSV)"] --> U["Unificação & Deduplicação (RapidFuzz)"]
-        A3["Histórico de Scrobbles / ListenBrainz"] --> U
-        B1 --> U
-
-        A1 --> C["Extração Acústica 30s Centrais (Librosa)"]
-        U -->|"Faixas sem MP3 local"| C2["Preview 30s (Deezer API)"]
-        C2 --> C
-        U --> D["Enriquecimento Semântico (MusicBrainz API)"]
-
-        C --> E[("Dataset Unificado (Parquet)")]
-        D --> E
-        U --> E
-        E --> F["Vetorização & Clusterização de Vibes"]
-    end
-
-    subgraph L2["Camada 2 — Geração de Candidatas"]
-        E --> G["Candidate Generation (ListenBrainz & Deezer)"]
-        G --> H["Filtro & Deduplicação vs Biblioteca (RapidFuzz)"]
-        H --> I["Download de Previews 30s & Capas (Deezer API)"]
-        I --> J["Extração Acústica das Candidatas (Librosa)"]
-    end
-
-    subgraph L3["Camada 3 — Ranking Híbrido & Interface"]
-        F --> K["Motor de Ranking Híbrido"]
-        J --> K
-        K --> L["Re-ranking de Diversidade (MMR)"]
-        L --> M["App Interativo & Explicabilidade (Streamlit)"]
-    end
+flowchart LR
+    A["Fontes Pessoais<br/>MP3s • Exportify • Scrobbles • ListenBrainz"] --> B["Ingestão & Dedup<br/>Mutagen + RapidFuzz"]
+    B --> C["Enriquecimento<br/>Librosa 30s • Deezer • MusicBrainz"]
+    C --> D[("Dataset Master<br/>Parquet")]
+    D --> E["Perfilamento & Ranking<br/>Vibes + Candidatas + MMR"]
+    E --> F["App Streamlit<br/>Classic Mac HIG 1992"]
 ```
+
+
+## 🖥️ Interface Interativa (Classic Macintosh System 7 / HIG 1992)
+
+O frontend em Streamlit (`app.py`) foi estilizado seguindo o *Macintosh Human Interface Guidelines (1992)* e o *Classic Macintosh UI Kit*, oferecendo:
+
+- **Minha Biblioteca:** filtros por fonte/gênero/busca, cartão central com capa do álbum, player de preview de 30s, **gráfico de radar acústico** vs. média da biblioteca, botão de **análise acústica sob demanda** e **Top 5 músicas mais parecidas**.
+- **Comparar Músicas:** comparação lado a lado (**Faixa A vs. Faixa B**) com radar sobreposto, tags em comum e score de similaridade híbrida.
+- **Exportify:** visualização das playlists CSV importadas com galeria de capas cruzada com `playcount`, BPM e tags.
+- **Map (Países):** mapa mundi estático inspirado no *Map Control Panel v7.0* mostrando de quais países vêm os artistas mais ouvidos da biblioteca.
+- **Visão Geral & Mapa Sonoro:** *scatter plot* interativo `BPM × Energia`, Top Artistas, Top Tags, Décadas e sobreposição entre fontes.
 
 
 ## ⚙️ Como Funciona
 
 ### 1. Ingestão Multi-Fonte & Perfilamento (Content-Based)
-- **Biblioteca Unificada:** Combina MP3s locais (`mutagen`), playlists CSV do Exportify (PT/EN), CSV de scrobbles e histórico do ListenBrainz em um schema único com deduplicação fuzzy (`rapidfuzz`) e preservação de `playcount`.
-- **Áudio Bruto (MIR):** Extração de 32 descritores acústicos via `librosa` em 22.050 Hz (mono), recortando o **trecho central de 30s** dos MP3s locais para comparabilidade direta com os *previews* de 30s da Deezer — incluindo andamento (BPM), energia (RMS), centroide espectral (brilho), *Zero-Crossing Rate*, 13 MFCCs (timbre) e 12 bins de Chroma (harmonia).
-- **Semântica:** Coleta de tags de gênero e atmosfera (*mood*) via API aberta do MusicBrainz (com fallback de gênero local / TheAudioDB), vetorizadas com TF-IDF.
-- **Clusterização de "Vibes":** Como preferências musicais são multifacetadas, as faixas do usuário são agrupadas (K-Means / HDBSCAN) para representar diferentes perfis de gosto em vez de uma única média global.
+- **Biblioteca Unificada:** combina MP3s locais (`mutagen`), playlists CSV do Exportify (PT/EN), CSV de scrobbles e histórico do ListenBrainz em um schema único com deduplicação fuzzy (`rapidfuzz`) e preservação de `playcount`.
+- **Áudio Bruto (MIR):** extração de 32 descritores acústicos via `librosa` em 22.050 Hz (mono), recortando o **trecho central de 30s** dos MP3s locais para comparabilidade direta com os *previews* de 30s da Deezer — andamento (BPM), energia (RMS), centroide espectral (brilho), *Zero-Crossing Rate*, 13 MFCCs (timbre) e 12 bins de Chroma (harmonia).
+- **Semântica & Origem:** coleta de Top-5 tags de gênero/mood e país de origem dos artistas via API aberta do MusicBrainz (com fallback de gênero local / TheAudioDB), com cache incremental em JSON.
+- **Clusterização de "Vibes":** agrupa as faixas do usuário (K-Means / HDBSCAN) para representar diferentes perfis de gosto em vez de uma única média global.
 
 ### 2. Geração de Candidatas (Collaborative Filtering)
 - Utiliza o grafo de similaridade colaborativa do ListenBrainz e artistas relacionados da Deezer (`/artist/{id}/related` + `/top`) para coletar faixas fora da biblioteca unificada.
@@ -80,6 +66,10 @@ A validação é conduzida via *hold-out* (ocultando 20% da biblioteca unificada
 
 ```text
 hybrid-music-recsys/
+├── assets/
+│   └── icons/                   # Ícones SVG 8-bit (Classic Macintosh UI Kit)
+├── .streamlit/
+│   └── config.toml              # Tema claro base compatível com System 7
 ├── data/
 │   ├── raw/
 │   │   ├── exportify/           # CSVs exportados de playlists (Exportify)
@@ -91,12 +81,12 @@ hybrid-music-recsys/
 ├── src/
 │   ├── ingestion.py             # Scanner MP3, Exportify, Scrobbles, ListenBrainz e deduplicação
 │   ├── audio_features.py        # Pipeline de extração acústica (librosa + fallback Deezer)
-│   ├── external_apis.py         # Integração Deezer, ListenBrainz e MusicBrainz
+│   ├── external_apis.py         # Integração Deezer, ListenBrainz, MusicBrainz e TheAudioDB
 │   ├── pipeline.py              # Orquestrador incremental e persistência master (.parquet)
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── tests/                       # Testes automatizados (pytest)
-├── app.py                       # Interface interativa em Streamlit
+├── app.py                       # Interface interativa em Streamlit (Classic Macintosh)
 ├── BACKLOG.md                   # Epics, Issues e critérios de aceite
 ├── .env.example                 # Modelo de variáveis de ambiente
 ├── pyproject.toml
@@ -109,7 +99,7 @@ hybrid-music-recsys/
 - **Linguagem:** Python 3.10+
 - **Áudio & Metadados:** `librosa`, `mutagen`, `soundfile`
 - **Ciência de Dados & ML:** `pandas`, `numpy`, `pyarrow`, `scikit-learn`, `hdbscan`, `rapidfuzz`
-- **APIs Externas (100% gratuitas):** ListenBrainz API (histórico de escuta e artistas similares), MusicBrainz API (tags semânticas), Deezer API (*previews* de áudio, artistas relacionados e capas)
+- **APIs Externas (100% gratuitas):** ListenBrainz API (histórico e artistas similares), MusicBrainz API (tags semânticas e país de origem), Deezer API (*previews* 30s, capas, duração e relacionados), TheAudioDB (fallback)
 - **Visualização & App:** `streamlit`, `plotly`
 - **Qualidade & Testes:** `pytest`
 
@@ -133,10 +123,14 @@ hybrid-music-recsys/
    ```bash
    # Sincroniza fontes, enriquece tags e extrai áudio apenas para faixas inéditas
    python -m src.pipeline --max-audio 200 --max-artists 100
+
+   # (Opcional) Enriquece país de origem dos artistas para a aba Map
+   python -m src.external_apis --enrich-countries --max-artists 150
    ```
 
-4. **Execute os testes automatizados:**
+4. **Inicie a interface interativa e/ou execute os testes:**
    ```bash
+   streamlit run app.py
    pytest -v
    ```
 
@@ -149,4 +143,4 @@ O planejamento detalhado de entregas está documentado em [`BACKLOG.md`](./BACKL
 - [ ] **Epic 2:** EDA, Vetorização & Clusterização de Vibes
 - [ ] **Epic 3:** Motor de Descoberta (*Candidate Generation*)
 - [ ] **Epic 4:** Ranking Híbrido & Avaliação Offline
-- [ ] **Epic 5:** App Streamlit & Explicabilidade
+- [ ] **Epic 5:** App Streamlit & Explicabilidade *(explorador, comparador e mapa já disponíveis!)*
