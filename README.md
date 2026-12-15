@@ -15,19 +15,8 @@ flowchart LR
     B --> C["Enriquecimento<br/>Librosa 30s • Deezer • MusicBrainz"]
     C --> D[("Dataset Master<br/>Parquet")]
     D --> E["Perfilamento & Ranking<br/>Vibes + Candidatas + MMR"]
-    E --> F["App Streamlit<br/>Classic Mac HIG 1992"]
+    E --> F["App Streamlit<br/>Explicabilidade & Exploração"]
 ```
-
-
-## 🖥️ Interface Interativa (Classic Macintosh System 7 / HIG 1992)
-
-O frontend em Streamlit (`app.py`) foi estilizado seguindo o *Macintosh Human Interface Guidelines (1992)* e o *Classic Macintosh UI Kit*, oferecendo:
-
-- **Minha Biblioteca:** filtros por fonte/gênero/busca, cartão central com capa do álbum, player de preview de 30s, **gráfico de radar acústico** vs. média da biblioteca, botão de **análise acústica sob demanda** e **Top 5 músicas mais parecidas**.
-- **Comparar Músicas:** comparação lado a lado (**Faixa A vs. Faixa B**) com radar sobreposto, tags em comum e score de similaridade híbrida.
-- **Exportify:** visualização das playlists CSV importadas com galeria de capas cruzada com `playcount`, BPM e tags.
-- **Map (Países):** mapa mundi estático inspirado no *Map Control Panel v7.0* mostrando de quais países vêm os artistas mais ouvidos da biblioteca.
-- **Visão Geral & Mapa Sonoro:** *scatter plot* interativo `BPM × Energia`, Top Artistas, Top Tags, Décadas e sobreposição entre fontes.
 
 
 ## ⚙️ Como Funciona
@@ -62,6 +51,16 @@ A validação é conduzida via *hold-out* (ocultando 20% da biblioteca unificada
 | **Híbrido (Proposto)** | *Em breve* | *Em breve* | *Em breve* | *Em breve* |
 
 
+## 🖥️ Exploração Interativa & Explicabilidade (Streamlit)
+
+O app em Streamlit (`app.py`, estilizado como homenagem ao *Macintosh HIG 1992*) permite inspecionar os dados extraídos e validar a qualidade dos vetores acústicos e semânticos:
+
+- **Explorador da Biblioteca:** filtros multi-fonte/tag, player de preview de 30s, **gráfico de radar acústico** vs. média da biblioteca, extração acústica sob demanda e **Top 5 faixas mais similares** (similaridade de cosseno híbrida).
+- **Comparador de Faixas:** sobreposição de radar acústico, tags em comum e score de similaridade entre quaisquer duas músicas.
+- **Playlists Exportify & Mapa de Origem:** cruzamento das playlists importadas com `playcount`/BPM/tags e distribuição geográfica dos artistas via MusicBrainz.
+- **Visão Geral & Mapa Sonoro:** *scatter plot* `BPM × Energia`, Top Artistas, Top Tags, Décadas e sobreposição entre fontes.
+
+
 ## 📂 Estrutura do Repositório
 
 ```text
@@ -86,7 +85,7 @@ hybrid-music-recsys/
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── tests/                       # Testes automatizados (pytest)
-├── app.py                       # Interface interativa em Streamlit (Classic Macintosh)
+├── app.py                       # Interface interativa em Streamlit (exploração & explicabilidade)
 ├── BACKLOG.md                   # Epics, Issues e critérios de aceite
 ├── .env.example                 # Modelo de variáveis de ambiente
 ├── pyproject.toml
