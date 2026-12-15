@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MASTER_PATH = Path("data/processed/library_master.parquet")
 
 MASTER_EXTRA_COLUMNS = (
-    ["file_hash", "tags", "tag_source"]
+    ["file_hash", "tags", "tag_source", "artist_country_code", "artist_country", "artist_origin"]
     + AUDIO_FEATURE_COLUMNS
     + ["audio_source", "preview_url"]
 )
@@ -78,7 +78,9 @@ def _ensure_master_schema(df: pd.DataFrame) -> pd.DataFrame:
         empty = pd.DataFrame(columns=MASTER_COLUMNS)
         empty["year"] = empty["year"].astype("Int64")
         empty["playcount"] = empty["playcount"].astype("Int64")
+        empty["recent_playcount"] = empty["recent_playcount"].astype("Int64")
         empty["duration"] = empty["duration"].astype("float64")
+        empty["recency_score"] = empty["recency_score"].astype("float64")
         for col in AUDIO_FEATURE_COLUMNS:
             empty[col] = empty[col].astype("float64")
         return empty
@@ -90,7 +92,9 @@ def _ensure_master_schema(df: pd.DataFrame) -> pd.DataFrame:
 
     work["year"] = pd.to_numeric(work["year"], errors="coerce").astype("Int64")
     work["playcount"] = pd.to_numeric(work["playcount"], errors="coerce").fillna(1).astype("Int64")
+    work["recent_playcount"] = pd.to_numeric(work["recent_playcount"], errors="coerce").fillna(0).astype("Int64")
     work["duration"] = pd.to_numeric(work["duration"], errors="coerce").astype("float64")
+    work["recency_score"] = pd.to_numeric(work["recency_score"], errors="coerce").fillna(0.0).astype("float64")
     for col in AUDIO_FEATURE_COLUMNS:
         work[col] = pd.to_numeric(work[col], errors="coerce").astype("float64")
 
@@ -149,8 +153,34 @@ def merge_incremental_library(
         new_pc = int(row["playcount"]) if not _is_missing(row.get("playcount")) else 1
         existing["playcount"] = max(old_pc, new_pc)
 
+        old_rpc = int(existing["recent_playcount"]) if not _is_missing(existing.get("recent_playcount")) else 0
+        new_rpc = int(row["recent_playcount"]) if not _is_missing(row.get("recent_playcount")) else 0
+        existing["recent_playcount"] = max(old_rpc, new_rpc)
+
+        old_rs = float(existing["recency_score"]) if not _is_missing(existing.get("recency_score")) else 0.0
+        new_rs = float(row["recency_score"]) if not _is_missing(row.get("recency_score")) else 0.0
+        existing["recency_score"] = max(old_rs, new_rs)
+
+        old_lp = str(existing.get("last_played_at") or "")
+        new_lp = str(row.get("last_played_at") or "")
+        if new_lp > old_lp:
+            existing["last_played_at"] = new_lp
+
         fill_fields = (
-            ["artist", "album", "year", "genre", "duration", "file_path", "file_hash", "tags", "tag_source"]
+            [
+                "artist",
+                "album",
+                "year",
+                "genre",
+                "duration",
+                "file_path",
+                "file_hash",
+                "tags",
+                "tag_source",
+                "artist_country_code",
+                "artist_country",
+                "artist_origin",
+            ]
             + AUDIO_FEATURE_COLUMNS
             + ["audio_source", "preview_url"]
         )

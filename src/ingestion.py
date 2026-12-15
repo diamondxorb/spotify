@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import logging
+import math
 import os
 import re
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +50,9 @@ UNIFIED_COLUMNS = [
     "file_path",
     "source",
     "playcount",
+    "recent_playcount",
+    "last_played_at",
+    "recency_score",
 ]
 
 DEFAULT_EXPORTIFY_DIR = Path("data/raw/exportify")
@@ -244,7 +249,9 @@ def standardize_tracks_df(df: pd.DataFrame, default_source: str = "mp3") -> pd.D
         empty = pd.DataFrame(columns=UNIFIED_COLUMNS)
         empty["year"] = empty["year"].astype("Int64")
         empty["playcount"] = empty["playcount"].astype("Int64")
+        empty["recent_playcount"] = empty["recent_playcount"].astype("Int64")
         empty["duration"] = empty["duration"].astype("float64")
+        empty["recency_score"] = empty["recency_score"].astype("float64")
         return empty
 
     work = df.copy()
@@ -254,8 +261,13 @@ def standardize_tracks_df(df: pd.DataFrame, default_source: str = "mp3") -> pd.D
 
     work["source"] = work["source"].fillna(default_source).astype(str)
     work["playcount"] = pd.to_numeric(work["playcount"], errors="coerce").fillna(1).astype("Int64")
+    work["recent_playcount"] = pd.to_numeric(work["recent_playcount"], errors="coerce").fillna(0).astype("Int64")
     work["year"] = pd.to_numeric(work["year"], errors="coerce").astype("Int64")
     work["duration"] = pd.to_numeric(work["duration"], errors="coerce").astype("float64")
+    work["recency_score"] = pd.to_numeric(work["recency_score"], errors="coerce").fillna(0.0).astype("float64")
+    work["last_played_at"] = work["last_played_at"].apply(
+        lambda v: str(v).strip() if pd.notna(v) and str(v).strip() else None
+    )
 
     work["artist"] = work["artist"].apply(
         lambda v: str(v).strip() if pd.notna(v) and str(v).strip() else None
@@ -390,10 +402,16 @@ def load_scrobbles_csv(
     csv_path: str | Path,
     *,
     min_playcount: int = 1,
+    recent_window_days: int = 730,
+    half_life_days: float = 365.0,
 ) -> pd.DataFrame:
-    """Carrega um CSV de scrobbles (ex: export do Last.fm com colunas `uts, utc_time, artist, ..., track`)
+    """Carrega um CSV de scrobbles (ex: export do Last.fm com colunas `uts, utc_time, artist, ..., track`).
 
-    Agrega automaticamente por faixa para calcular o `playcount` real
+    Agrega por faixa calculando:
+    - `playcount`: total histórico de reproduções
+    - `recent_playcount`: reproduções dentro dos últimos `recent_window_days` dias (padrão: 2 anos)
+    - `last_played_at`: data da última reprodução (`YYYY-MM-DD`)
+    - `recency_score`: soma ponderada por decaimento temporal exponencial (`2 ** (-idade / half_life_days)`)
     """
     path = Path(csv_path)
     if not path.exists() or not path.is_file():
@@ -408,10 +426,20 @@ def load_scrobbles_csv(
     track_col = _pick_column(raw_df, ["track", "track_name", "title", "Track Name"])
     artist_col = _pick_column(raw_df, ["artist", "artist_name", "Artist Name"])
     album_col = _pick_column(raw_df, ["album", "album_name", "Album Name"])
+    uts_col = _pick_column(raw_df, ["uts", "timestamp", "listened_at"])
 
     if not track_col:
         logger.warning("CSV de scrobbles %s não possui coluna 'track' reconhecida.", path)
         return standardize_tracks_df(pd.DataFrame(), default_source="scrobbles")
+
+    max_ts: float | None = None
+    if uts_col:
+        valid_ts = pd.to_numeric(raw_df[uts_col], errors="coerce").dropna()
+        if not valid_ts.empty:
+            max_ts = float(valid_ts.max())
+
+    window_seconds = float(recent_window_days) * 86400.0
+    half_life_seconds = max(1.0, float(half_life_days) * 86400.0)
 
     aggregated: dict[tuple[str, str], dict[str, Any]] = {}
     for _, row in raw_df.iterrows():
@@ -429,6 +457,21 @@ def load_scrobbles_csv(
             else None
         ) or None
 
+        ts_val: float | None = None
+        if uts_col and pd.notna(row[uts_col]):
+            try:
+                ts_val = float(row[uts_col])
+            except (TypeError, ValueError):
+                ts_val = None
+
+        if max_ts is not None and ts_val is not None:
+            age_s = max(0.0, max_ts - ts_val)
+            is_recent = 1 if age_s <= window_seconds else 0
+            decay_w = math.pow(2.0, -age_s / half_life_seconds)
+        else:
+            is_recent = 1
+            decay_w = 1.0
+
         key = (artist.lower(), title.lower())
         if key not in aggregated:
             aggregated[key] = {
@@ -441,21 +484,40 @@ def load_scrobbles_csv(
                 "file_path": None,
                 "source": "scrobbles",
                 "playcount": 1,
+                "recent_playcount": is_recent,
+                "max_ts": ts_val,
+                "recency_score": decay_w,
             }
         else:
-            aggregated[key]["playcount"] += 1
-            if not aggregated[key]["album"] and album:
-                aggregated[key]["album"] = album
+            rec = aggregated[key]
+            rec["playcount"] += 1
+            rec["recent_playcount"] += is_recent
+            rec["recency_score"] += decay_w
+            if ts_val is not None and (rec["max_ts"] is None or ts_val > rec["max_ts"]):
+                rec["max_ts"] = ts_val
+            if not rec["album"] and album:
+                rec["album"] = album
 
-    records = [
-        rec for rec in aggregated.values() if rec["playcount"] >= max(1, min_playcount)
-    ]
+    records: list[dict[str, Any]] = []
+    for rec in aggregated.values():
+        if rec["playcount"] < max(1, min_playcount):
+            continue
+        ts_last = rec.pop("max_ts", None)
+        rec["last_played_at"] = (
+            datetime.fromtimestamp(ts_last, tz=timezone.utc).strftime("%Y-%m-%d")
+            if ts_last is not None
+            else None
+        )
+        rec["recency_score"] = round(float(rec["recency_score"]), 3)
+        records.append(rec)
+
     logger.info(
-        "Scrobbles CSV lido (%s): %d reproduções -> %d faixas únicas (min_playcount=%d).",
+        "Scrobbles CSV lido (%s): %d reproduções -> %d faixas únicas (min_playcount=%d, janela=%dd).",
         path.name,
         len(raw_df),
         len(records),
         min_playcount,
+        recent_window_days,
     )
     return standardize_tracks_df(pd.DataFrame(records), default_source="scrobbles")
 
@@ -595,6 +657,19 @@ def deduplicate_tracks(
             existing_pc = int(existing["playcount"]) if pd.notna(existing["playcount"]) else 1
             new_pc = int(row["playcount"]) if pd.notna(row["playcount"]) else 1
             existing["playcount"] = max(existing_pc, new_pc)
+
+            existing_rpc = int(existing["recent_playcount"]) if pd.notna(existing.get("recent_playcount")) else 0
+            new_rpc = int(row["recent_playcount"]) if pd.notna(row.get("recent_playcount")) else 0
+            existing["recent_playcount"] = max(existing_rpc, new_rpc)
+
+            existing_rs = float(existing["recency_score"]) if pd.notna(existing.get("recency_score")) else 0.0
+            new_rs = float(row["recency_score"]) if pd.notna(row.get("recency_score")) else 0.0
+            existing["recency_score"] = max(existing_rs, new_rs)
+
+            old_lp = str(existing.get("last_played_at") or "")
+            new_lp = str(row.get("last_played_at") or "")
+            if new_lp > old_lp:
+                existing["last_played_at"] = new_lp
 
             for field in ("artist", "album", "year", "genre", "duration", "file_path"):
                 if pd.isna(existing.get(field)) or existing.get(field) in (None, ""):

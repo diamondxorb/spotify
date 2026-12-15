@@ -34,7 +34,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Criar notebook `01_eda_library.ipynb` explorando distribuição de BPM, energia, artistas mais recorrentes, décadas, nuvem de tags e a sobreposição entre as fontes (MP3 vs. Exportify vs. ListenBrainz).
   * **Critério de Aceite:** Gráficos salvos e documentados com insights reais sobre o gosto musical da biblioteca.
 
-* [ ] **Issue 2.2 — Engenharia de Features e Vetorização** `[Prioridade: Alta]`
+* [x] **Issue 2.2 — Engenharia de Features e Vetorização** `[Prioridade: Alta]`
   * **Descrição:** Normalizar features acústicas (`StandardScaler`) e vetorizar tags semânticas do MusicBrainz (TF-IDF), combinando ambos em um vetor de representação por música (opcionalmente ponderando por `playcount` ou curadoria manual do MP3).
   * **Critério de Aceite:** Pipeline reprodutível (`scikit-learn` `Pipeline`/`ColumnTransformer`) salvo para transformar novas músicas candidatas na mesma escala.
 

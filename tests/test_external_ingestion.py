@@ -307,3 +307,32 @@ def test_deduplicate_tracks_merges_german_eszett_variants() -> None:
     assert dedup.iloc[0]["year"] == 2011
     assert "scrobbles" in dedup.iloc[0]["source"]
     assert "exportify" in dedup.iloc[0]["source"]
+
+
+def test_load_scrobbles_csv_computes_time_decay_and_recent_window(tmp_path: Path) -> None:
+    now_ts = 1_760_000_000
+    four_years_ago = now_ts - (4 * 365 * 86400)
+    ten_days_ago = now_ts - (10 * 86400)
+
+    csv_path = tmp_path / "scrobbles_time.csv"
+    csv_path.write_text(
+        "uts,utc_time,artist,artist_mbid,album,album_mbid,track,track_mbid\n"
+        f"{four_years_ago},old,Old Kpop,a1,Alb,al1,Old Hit,t1\n"
+        f"{four_years_ago + 200},old,Old Kpop,a1,Alb,al1,Old Hit,t1\n"
+        f"{four_years_ago + 400},old,Old Kpop,a1,Alb,al1,Old Hit,t1\n"
+        f"{ten_days_ago},recent,Charli xcx,a2,BRAT,al2,360,t2\n"
+        f"{now_ts},recent,Charli xcx,a2,BRAT,al2,360,t2\n",
+        encoding="utf-8",
+    )
+
+    df = load_scrobbles_csv(csv_path, min_playcount=1, recent_window_days=730, half_life_days=365.0)
+    old_row = df[df["title"] == "Old Hit"].iloc[0]
+    new_row = df[df["title"] == "360"].iloc[0]
+
+    assert old_row["playcount"] == 3
+    assert old_row["recent_playcount"] == 0
+    assert new_row["playcount"] == 2
+    assert new_row["recent_playcount"] == 2
+    # Mesmo com menos playcount total, a faixa recente tem recency_score muito maior!
+    assert new_row["recency_score"] > old_row["recency_score"] * 5
+    assert pd.notna(new_row["last_played_at"])
