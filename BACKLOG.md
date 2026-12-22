@@ -71,7 +71,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Critério de Aceite:** Aumento mensurável da *Intra-List Diversity (ILD)* sem queda brusca na relevância.
 
 * [ ] **Issue 4.3 — Validação Offline (Benchmark)** `[Prioridade: Alta]`
-  * **Descrição:** Criar notebook `02_offline_eval.ipynb` ocultando 20% das músicas da biblioteca unificada e medindo `Precision@K`, `Recall@K`, `NDCG@K` e `ILD`.
+  * **Descrição:** Criar notebook `03_offline_eval.ipynb` ocultando 20% das músicas da biblioteca unificada e medindo `Precision@K`, `Recall@K`, `NDCG@K` e `ILD`.
   * **Critério de Aceite:** Tabela comparativa concluída (Content-Based vs. Colaborativo vs. Híbrido) e resultados adicionados ao `README.md`.
 
 ## Epic 5: Interface & Acabamento de Portfólio

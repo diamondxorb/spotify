@@ -65,34 +65,23 @@ O app em Streamlit (`app.py`, estilizado como homenagem ao *Macintosh HIG 1992*)
 
 ```text
 hybrid-music-recsys/
-├── assets/
-│   └── icons/                   # Ícones SVG 8-bit (Classic Macintosh UI Kit)
-├── .streamlit/
-│   └── config.toml              # Tema claro base compatível com System 7
-├── data/
-│   ├── raw/
-│   │   ├── exportify/           # CSVs exportados de playlists (Exportify)
-│   │   └── scrobbles/           # CSV de histórico de scrobbles
-│   └── processed/               # Datasets processados e vetorizados (.parquet)
+├── data/                        # Dados brutos (exportify/scrobbles) e processados (.parquet/.joblib)
 ├── notebooks/
-│   ├── 01_eda_library.ipynb     # Análise exploratória e clusterização de vibes
-│   └── 02_offline_eval.ipynb    # Benchmark: Content vs CF vs Híbrido
+│   ├── 01_eda_library.ipynb     # Análise exploratória da biblioteca multi-fonte
+│   ├── 02_vibes_clustering.ipynb # Vetorização, time-decay e clusterização de vibes
+│   └── 03_offline_eval.ipynb    # Benchmark: Content vs CF vs Híbrido
 ├── src/
-│   ├── ingestion.py             # Scanner MP3, Exportify, Scrobbles, ListenBrainz e deduplicação
-│   ├── audio_features.py        # Pipeline de extração acústica (librosa + fallback Deezer)
-│   ├── external_apis.py         # Integração Deezer, ListenBrainz, MusicBrainz e TheAudioDB
-│   ├── pipeline.py              # Orquestrador incremental e persistência master (.parquet)
+│   ├── ingestion.py             # Ingestão multi-fonte e deduplicação fuzzy
+│   ├── audio_features.py        # Extração acústica MIR (librosa + Deezer)
+│   ├── external_apis.py         # ListenBrainz, MusicBrainz, Deezer e TheAudioDB
+│   ├── pipeline.py              # Sincronização incremental da Camada 1
 │   ├── features.py              # Pipeline sklearn (StandardScaler + TF-IDF) e pesos temporais
 │   ├── clustering.py            # Clusterização de vibes (K-Means, HDBSCAN e PCA)
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── tests/                       # Testes automatizados (pytest)
-├── app.py                       # Interface interativa em Streamlit (exploração & explicabilidade)
-├── BACKLOG.md                   # Epics, Issues e critérios de aceite
-├── .env.example                 # Modelo de variáveis de ambiente
-├── pyproject.toml
-├── requirements.txt
-└── README.md
+├── app.py                       # Interface interativa em Streamlit
+└── BACKLOG.md                   # Roadmap detalhado (Epics & Issues)
 ```
 
 ## 🛠️ Stack Tecnológica
