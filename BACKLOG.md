@@ -38,7 +38,7 @@ Este documento organiza o desenvolvimento do projeto em **Epics** e **Issues**, 
   * **Descrição:** Normalizar features acústicas (`StandardScaler`) e vetorizar tags semânticas do MusicBrainz (TF-IDF), combinando ambos em um vetor de representação por música (opcionalmente ponderando por `playcount` ou curadoria manual do MP3).
   * **Critério de Aceite:** Pipeline reprodutível (`scikit-learn` `Pipeline`/`ColumnTransformer`) salvo para transformar novas músicas candidatas na mesma escala.
 
-* [ ] **Issue 2.3 — Clusterização de "Vibes"** `[Prioridade: Alta]`
+* [x] **Issue 2.3 — Clusterização de "Vibes"** `[Prioridade: Alta]`
   * **Descrição:** Aplicar K-Means e HDBSCAN (com redução de dimensionalidade via UMAP/PCA para visualização) para identificar subgrupos de preferência.
   * **Critério de Aceite:** Clusters interpretáveis (avaliados por *Silhouette Score* e inspeção manual das faixas centrais de cada grupo).
 

@@ -82,6 +82,8 @@ hybrid-music-recsys/
 │   ├── audio_features.py        # Pipeline de extração acústica (librosa + fallback Deezer)
 │   ├── external_apis.py         # Integração Deezer, ListenBrainz, MusicBrainz e TheAudioDB
 │   ├── pipeline.py              # Orquestrador incremental e persistência master (.parquet)
+│   ├── features.py              # Pipeline sklearn (StandardScaler + TF-IDF) e pesos temporais
+│   ├── clustering.py            # Clusterização de vibes (K-Means, HDBSCAN e PCA)
 │   ├── recommender.py           # Ranking híbrido e re-ranking de diversidade
 │   └── metrics.py               # Precision@K, Recall@K, NDCG@K, ILD
 ├── tests/                       # Testes automatizados (pytest)
@@ -139,7 +141,7 @@ hybrid-music-recsys/
 O planejamento detalhado de entregas está documentado em [`BACKLOG.md`](./BACKLOG.md).
 
 - [x] **Epic 1:** Ingestão Multi-Fonte & Extração de Áudio
-- [ ] **Epic 2:** EDA, Vetorização & Clusterização de Vibes
+- [x] **Epic 2:** EDA, Vetorização & Clusterização de Vibes
 - [ ] **Epic 3:** Motor de Descoberta (*Candidate Generation*)
 - [ ] **Epic 4:** Ranking Híbrido & Avaliação Offline
 - [ ] **Epic 5:** App Streamlit & Explicabilidade *(explorador, comparador e mapa já disponíveis!)*
